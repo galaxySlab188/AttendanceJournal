@@ -1,0 +1,297 @@
+package com.attendancejournal.app.ui.state
+
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.attendancejournal.app.data.model.DailyAttendanceRecord
+import com.attendancejournal.app.data.model.ExportMode
+import com.attendancejournal.app.data.model.JournalConfig
+import com.attendancejournal.app.data.storage.JournalRepository
+import com.attendancejournal.app.domain.DemoDataFactory
+import com.attendancejournal.app.domain.EffectiveDaySchedule
+import com.attendancejournal.app.domain.JournalFormatter
+import com.attendancejournal.app.domain.ScheduleCalculator
+import java.time.LocalDate
+
+enum class AppScreen {
+    ONBOARDING,
+    ATTENDANCE,
+    SETTINGS
+}
+
+class JournalController(private val repository: JournalRepository) {
+
+    val isPersonal: Boolean = repository.isPersonalMode()
+
+    var config by mutableStateOf(repository.loadConfig())
+        private set
+
+    var selectedDate by mutableStateOf(LocalDate.now())
+        private set
+
+    var record by mutableStateOf(repository.loadAttendance(LocalDate.now()))
+        private set
+
+    var exportMode by mutableStateOf(ExportMode.FULL)
+        private set
+
+    var personalIncludeDate by mutableStateOf(
+        if (isPersonal) {
+            repository.loadPersonalIncludeDate() ?: config.exportFormat.includeDate
+        } else {
+            config.exportFormat.includeDate
+        }
+    )
+        private set
+
+    var currentScreen by mutableStateOf(
+        if (!isPersonal && !repository.hasSavedUniversalConfig()) {
+            AppScreen.ONBOARDING
+        } else {
+            AppScreen.ATTENDANCE
+        }
+    )
+        private set
+
+    val daySchedule: EffectiveDaySchedule
+        get() = ScheduleCalculator.effectiveClassesForDay(config, selectedDate, record)
+
+    fun selectDate(date: LocalDate) {
+        selectedDate = date
+        record = repository.loadAttendance(date)
+    }
+
+    fun stepDate(days: Long) {
+        selectDate(selectedDate.plusDays(days))
+    }
+
+    fun setWeekOverride(weekNumber: Int?) {
+        val currentSchedule = daySchedule
+        val updatedOverride = if (weekNumber == null || weekNumber == currentSchedule.autoWeekNumber) {
+            null
+        } else {
+            weekNumber.coerceIn(1, config.cycleLength.coerceAtLeast(1))
+        }
+        val provisionalRecord = record.copy(weekOverride = updatedOverride)
+        val nextCount = ScheduleCalculator.effectiveClassesForDay(config, selectedDate, provisionalRecord).classes.size
+        val adjustedMarks = adjustAllExistingMarks(provisionalRecord, nextCount)
+        saveAndApplyRecord(provisionalRecord.copy(studentMarks = adjustedMarks))
+    }
+
+    fun addDayClass(className: String) {
+        val trimmed = className.trim()
+        if (trimmed.isEmpty()) return
+        val currentClasses = daySchedule.classes
+        if (currentClasses.size >= 12) return
+        val previousCount = currentClasses.size
+        val nextClasses = currentClasses + trimmed
+        val updatedMarks = record.studentMarks.mapValues { (_, mark) ->
+            ScheduleCalculator.addClassMarkAtEnd(mark, previousCount)
+        }
+        saveAndApplyRecord(
+            record.copy(
+                classCountOverride = null,
+                customClasses = nextClasses,
+                studentMarks = updatedMarks
+            )
+        )
+    }
+
+    fun updateDayClass(index: Int, className: String) {
+        val trimmed = className.trim()
+        if (trimmed.isEmpty()) return
+        val currentClasses = daySchedule.classes
+        if (index !in currentClasses.indices) return
+        val nextClasses = currentClasses.toMutableList().apply {
+            this[index] = trimmed
+        }
+        saveAndApplyRecord(
+            record.copy(
+                classCountOverride = null,
+                customClasses = nextClasses
+            )
+        )
+    }
+
+    fun removeDayClass(index: Int) {
+        val currentClasses = daySchedule.classes
+        if (index !in currentClasses.indices) return
+        val previousCount = currentClasses.size
+        val nextClasses = currentClasses.toMutableList().apply {
+            removeAt(index)
+        }
+        val updatedMarks = record.studentMarks.mapValues { (_, mark) ->
+            ScheduleCalculator.removeClassMarkAt(mark, index, previousCount)
+        }
+        saveAndApplyRecord(
+            record.copy(
+                classCountOverride = null,
+                customClasses = nextClasses,
+                studentMarks = updatedMarks
+            )
+        )
+    }
+
+    fun moveDayClass(index: Int, direction: Int) {
+        val currentClasses = daySchedule.classes
+        val targetIndex = index + direction
+        if (index !in currentClasses.indices || targetIndex !in currentClasses.indices) return
+        val count = currentClasses.size
+        val nextClasses = currentClasses.toMutableList().apply {
+            val tmp = this[index]
+            this[index] = this[targetIndex]
+            this[targetIndex] = tmp
+        }
+        val updatedMarks = record.studentMarks.mapValues { (_, mark) ->
+            ScheduleCalculator.swapClassMarks(mark, index, targetIndex, count)
+        }
+        saveAndApplyRecord(
+            record.copy(
+                classCountOverride = null,
+                customClasses = nextClasses,
+                studentMarks = updatedMarks
+            )
+        )
+    }
+
+    fun resetDayClassesToSchedule() {
+        val provisionalRecord = record.copy(
+            classCountOverride = null,
+            customClasses = null
+        )
+        val nextCount = ScheduleCalculator.effectiveClassesForDay(config, selectedDate, provisionalRecord).classes.size
+        val adjustedMarks = adjustAllExistingMarks(provisionalRecord, nextCount)
+        saveAndApplyRecord(provisionalRecord.copy(studentMarks = adjustedMarks))
+    }
+
+    fun toggleStudentWholeDay(subgroupIndex: Int, studentName: String) {
+        val classCount = daySchedule.classes.size
+        if (classCount <= 0) return
+        val key = ScheduleCalculator.studentKey(subgroupIndex, studentName)
+        val nextMark = ScheduleCalculator.toggleWholeDay(
+            current = record.studentMarks[key],
+            classCount = classCount,
+            defaultReason = config.reasons.firstOrNull()
+        )
+        updateStudentMark(key, nextMark)
+    }
+
+    fun toggleStudentClass(subgroupIndex: Int, studentName: String, classIndex: Int) {
+        val classCount = daySchedule.classes.size
+        if (classCount <= 0) return
+        val key = ScheduleCalculator.studentKey(subgroupIndex, studentName)
+        val nextMark = ScheduleCalculator.toggleSingleClass(
+            current = record.studentMarks[key],
+            classIndex = classIndex,
+            classCount = classCount,
+            defaultReason = config.reasons.firstOrNull()
+        )
+        updateStudentMark(key, nextMark)
+    }
+
+    fun cycleStudentReason(subgroupIndex: Int, studentName: String) {
+        val classCount = daySchedule.classes.size
+        val key = ScheduleCalculator.studentKey(subgroupIndex, studentName)
+        val nextMark = ScheduleCalculator.cycleReason(
+            current = record.studentMarks[key],
+            classCount = classCount,
+            reasons = config.reasons
+        )
+        updateStudentMark(key, nextMark)
+    }
+
+    fun setExportModeValue(mode: ExportMode) {
+        exportMode = mode
+    }
+
+    fun setPersonalIncludeDateValue(includeDate: Boolean) {
+        personalIncludeDate = includeDate
+        if (isPersonal) {
+            repository.savePersonalIncludeDate(includeDate)
+        }
+    }
+
+    fun buildFormattedJournal(): String {
+        val effectiveConfig = if (isPersonal) {
+            config.copy(
+                exportFormat = config.exportFormat.copy(includeDate = personalIncludeDate)
+            )
+        } else {
+            config
+        }
+        return JournalFormatter.format(
+            config = effectiveConfig,
+            date = selectedDate,
+            record = record,
+            exportMode = exportMode
+        )
+    }
+
+    fun finishOnboardingWithDemo() {
+        if (isPersonal) return
+        val demo = DemoDataFactory.createDemoConfig()
+        repository.saveConfig(demo)
+        config = demo
+        currentScreen = AppScreen.ATTENDANCE
+    }
+
+    fun finishOnboardingWithEmpty(openSettingsImmediately: Boolean) {
+        if (isPersonal) return
+        val empty = DemoDataFactory.createEmptyTemplate()
+        repository.saveConfig(empty)
+        config = empty
+        currentScreen = if (openSettingsImmediately) AppScreen.SETTINGS else AppScreen.ATTENDANCE
+    }
+
+    fun openSettings() {
+        if (isPersonal) return
+        currentScreen = AppScreen.SETTINGS
+    }
+
+    fun closeSettings() {
+        currentScreen = AppScreen.ATTENDANCE
+    }
+
+    fun saveUpdatedConfig(newConfig: JournalConfig) {
+        if (isPersonal) return
+        val normalized = newConfig.normalized()
+        repository.saveConfig(normalized)
+        config = normalized
+        val nextCount = daySchedule.classes.size
+        val adjustedMarks = adjustAllExistingMarks(record, nextCount)
+        if (adjustedMarks != record.studentMarks) {
+            saveAndApplyRecord(record.copy(studentMarks = adjustedMarks))
+        }
+    }
+
+    fun exportConfig(uri: Uri, targetConfig: JournalConfig): Result<Unit> =
+        repository.exportConfigToUri(uri, targetConfig)
+
+    fun importConfig(uri: Uri): Result<JournalConfig> =
+        repository.importConfigFromUri(uri).onSuccess { imported ->
+            saveUpdatedConfig(imported)
+        }
+
+    private fun updateStudentMark(
+        key: String,
+        nextMark: com.attendancejournal.app.data.model.StudentDayMark
+    ) {
+        val updatedMap = record.studentMarks.toMutableMap().apply {
+            this[key] = nextMark
+        }
+        saveAndApplyRecord(record.copy(studentMarks = updatedMap))
+    }
+
+    private fun adjustAllExistingMarks(
+        targetRecord: DailyAttendanceRecord,
+        targetCount: Int
+    ) = targetRecord.studentMarks.mapValues { (_, mark) ->
+        ScheduleCalculator.adjustMarksForCount(mark, targetCount)
+    }
+
+    private fun saveAndApplyRecord(updated: DailyAttendanceRecord) {
+        record = updated
+        repository.saveAttendance(updated)
+    }
+}

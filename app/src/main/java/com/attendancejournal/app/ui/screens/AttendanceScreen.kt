@@ -1,0 +1,1132 @@
+package com.attendancejournal.app.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
+import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.attendancejournal.app.data.model.ExportMode
+import com.attendancejournal.app.data.model.JournalConfig
+import com.attendancejournal.app.data.model.StudentDayMark
+import com.attendancejournal.app.data.model.toRussianShortName
+import com.attendancejournal.app.domain.ScheduleCalculator
+import com.attendancejournal.app.ui.components.DayClassesEditorSheet
+import com.attendancejournal.app.ui.state.JournalController
+import com.attendancejournal.app.ui.theme.JournalColors
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
+private data class IndexedStudent(
+    val globalNum: Int,
+    val subgroupIndex: Int,
+    val subgroupName: String,
+    val studentName: String
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3AdaptiveApi::class)
+@Composable
+fun AttendanceScreen(controller: JournalController) {
+    val config = controller.config
+    val selectedDate = controller.selectedDate
+    val record = controller.record
+    val daySchedule = controller.daySchedule
+    val exportMode = controller.exportMode
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showWeekMenu by remember { mutableStateOf(false) }
+    var showPreviewDialog by remember { mutableStateOf(false) }
+    var showClassesEditor by remember { mutableStateOf(false) }
+
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy") }
+    val adaptiveInfo = currentWindowAdaptiveInfo()
+    val scaffoldDirective = calculatePaneScaffoldDirective(adaptiveInfo)
+    val navigator = rememberListDetailPaneScaffoldNavigator<Any>(
+        scaffoldDirective = scaffoldDirective
+    )
+    val isTwoPane = navigator.scaffoldDirective.maxHorizontalPartitions > 1
+
+    BackHandler(enabled = navigator.canNavigateBack()) {
+        scope.launch {
+            navigator.navigateBack()
+        }
+    }
+
+    val flatSubgroups = remember(config.subgroups) {
+        var counter = 0
+        config.subgroups.mapIndexed { sgIndex, sg ->
+            val items = sg.students.map { name ->
+                counter += 1
+                IndexedStudent(
+                    globalNum = counter,
+                    subgroupIndex = sgIndex,
+                    subgroupName = sg.name,
+                    studentName = name
+                )
+            }
+            Triple(sgIndex, sg.name, items)
+        }
+    }
+
+    val totalStudents = flatSubgroups.sumOf { it.third.size }
+    val classCount = daySchedule.classes.size
+    val presentCount = remember(flatSubgroups, record, classCount) {
+        flatSubgroups.sumOf { (_, _, students) ->
+            students.count { st ->
+                val mark = ScheduleCalculator.resolveStudentMark(
+                    record = record,
+                    subgroupIndex = st.subgroupIndex,
+                    studentName = st.studentName,
+                    classCount = classCount
+                )
+                mark.marks.all { it }
+            }
+        }
+    }
+    val uniquePresetClasses = remember(config.schedule) {
+        ScheduleCalculator.allUniqueClasses(config)
+    }
+
+    val validUntilFormatted = remember(config.validUntil) {
+        config.validUntil?.let { raw ->
+            ScheduleCalculator.parseDateOrNull(raw)?.format(dateFormatter) ?: raw
+        }
+    }
+
+    val subtitleText = remember(controller.isPersonal, validUntilFormatted, config.holidays) {
+        buildString {
+            append(if (controller.isPersonal) "Личный журнал" else "Универсальный журнал")
+            if (validUntilFormatted != null) {
+                append(" • стабильно до $validUntilFormatted")
+                if (config.holidays.contains("2026-12-31")) {
+                    append(" (31.12 — вых.)")
+                }
+            }
+        }
+    }
+
+    val livePreviewText = controller.buildFormattedJournal()
+
+    fun copyJournalToClipboard() {
+        clipboardManager.setText(AnnotatedString(livePreviewText))
+        scope.launch {
+            snackbarHostState.showSnackbar("Журнал скопирован в буфер обмена")
+        }
+    }
+
+    Scaffold(
+        containerColor = JournalColors.Background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            Surface(
+                color = JournalColors.Surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = config.groupName.ifBlank { "Журнал посещаемости" },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = JournalColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = JournalColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!isTwoPane) {
+                                IconButton(onClick = { showPreviewDialog = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Visibility,
+                                        contentDescription = "Превью текста",
+                                        tint = JournalColors.TextSecondary
+                                    )
+                                }
+                            }
+                            if (!controller.isPersonal) {
+                                IconButton(onClick = { controller.openSettings() }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = "Настройки",
+                                        tint = JournalColors.Accent
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = JournalColors.SurfaceElevated,
+                                border = BorderStroke(1.dp, JournalColors.Border)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { controller.stepDate(-1) },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                            contentDescription = "Предыдущий день",
+                                            tint = JournalColors.TextPrimary
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .clickable { showDatePicker = true }
+                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarMonth,
+                                            contentDescription = null,
+                                            tint = JournalColors.Accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "${selectedDate.dayOfWeek.toRussianShortName()}, ${selectedDate.format(dateFormatter)}",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = JournalColors.TextPrimary
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = { controller.stepDate(1) },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = "Следующий день",
+                                            tint = JournalColors.TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (selectedDate != LocalDate.now()) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                TextButton(
+                                    onClick = { controller.selectDate(LocalDate.now()) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Сегодня", fontSize = 12.sp, color = JournalColors.Accent)
+                                }
+                            }
+                        }
+
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (daySchedule.isWeekOverridden) {
+                                    JournalColors.AccentSoft
+                                } else {
+                                    JournalColors.SurfaceElevated
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (daySchedule.isWeekOverridden) JournalColors.Accent else JournalColors.Border
+                                ),
+                                modifier = Modifier.clickable { showWeekMenu = true }
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append("Нед ${daySchedule.activeWeekNumber}/${config.cycleLength}")
+                                        if (daySchedule.isWeekOverridden) append(" *")
+                                    },
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (daySchedule.isWeekOverridden) {
+                                        JournalColors.Accent
+                                    } else {
+                                        JournalColors.TextPrimary
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = showWeekMenu,
+                                onDismissRequest = { showWeekMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Авто (${daySchedule.autoWeekNumber} нед.)") },
+                                    onClick = {
+                                        controller.setWeekOverride(null)
+                                        showWeekMenu = false
+                                    }
+                                )
+                                (1..config.cycleLength.coerceAtLeast(1)).forEach { weekNum ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "$weekNum неделя (разово)",
+                                                color = if (weekNum == daySchedule.activeWeekNumber) {
+                                                    JournalColors.Accent
+                                                } else {
+                                                    JournalColors.TextPrimary
+                                                }
+                                            )
+                                        },
+                                        onClick = {
+                                            controller.setWeekOverride(weekNum)
+                                            showWeekMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            if (!isTwoPane) {
+                Surface(
+                    color = JournalColors.Surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                    ) {
+                        HorizontalDivider(color = JournalColors.Border)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Присутствуют: $presentCount/$totalStudents",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = JournalColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Пропуски: ${(totalStudents - presentCount).coerceAtLeast(0)}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = if (totalStudents - presentCount > 0) {
+                                        JournalColors.Accent
+                                    } else {
+                                        JournalColors.TextSecondary
+                                    }
+                                )
+                            }
+
+                            Button(
+                                onClick = { copyJournalToClipboard() },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = JournalColors.Accent,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Скопировать журнал", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        ListDetailPaneScaffold(
+            directive = navigator.scaffoldDirective,
+            value = navigator.scaffoldValue,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .then(if (isTwoPane) Modifier.navigationBarsPadding() else Modifier),
+            listPane = {
+                AnimatedPane {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val useTwoColumnsForStudents = maxWidth >= 560.dp
+
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item(key = "classes_card") {
+                                ClassesSummaryCard(
+                                    classes = daySchedule.classes,
+                                    isHoliday = daySchedule.isHoliday,
+                                    isCustomEdited = daySchedule.isCustomEdited,
+                                    onOpenEditor = { showClassesEditor = true }
+                                )
+                            }
+
+                            item(key = "export_mode_row") {
+                                ExportControlsBlock(
+                                    exportMode = exportMode,
+                                    isPersonal = controller.isPersonal,
+                                    personalIncludeDate = controller.personalIncludeDate,
+                                    onSelectExportMode = { controller.setExportModeValue(it) },
+                                    onTogglePersonalIncludeDate = { controller.setPersonalIncludeDateValue(it) }
+                                )
+                            }
+
+                            if (totalStudents == 0) {
+                                item(key = "empty_students") {
+                                    EmptyStudentsCard()
+                                }
+                            } else {
+                                flatSubgroups.forEach { (sgIndex, sgName, students) ->
+                                    if (sgName.isNotBlank() && students.isNotEmpty()) {
+                                        item(key = "sg_header_$sgIndex") {
+                                            Text(
+                                                text = sgName,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = JournalColors.Accent,
+                                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                            )
+                                        }
+                                    }
+
+                                    if (useTwoColumnsForStudents) {
+                                        val pairs = students.chunked(2)
+                                        itemsIndexed(
+                                            items = pairs,
+                                            key = { rowIdx, _ -> "sg_${sgIndex}_row_$rowIdx" }
+                                        ) { _, rowPair ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                rowPair.forEach { student ->
+                                                    val mark = ScheduleCalculator.resolveStudentMark(
+                                                        record = record,
+                                                        subgroupIndex = student.subgroupIndex,
+                                                        studentName = student.studentName,
+                                                        classCount = classCount
+                                                    )
+                                                    Box(modifier = Modifier.weight(1f)) {
+                                                        StudentAttendanceCard(
+                                                            student = student,
+                                                            mark = mark,
+                                                            classCount = classCount,
+                                                            config = config,
+                                                            onToggleWholeDay = {
+                                                                controller.toggleStudentWholeDay(
+                                                                    student.subgroupIndex,
+                                                                    student.studentName
+                                                                )
+                                                            },
+                                                            onToggleClass = { classIndex ->
+                                                                controller.toggleStudentClass(
+                                                                    student.subgroupIndex,
+                                                                    student.studentName,
+                                                                    classIndex
+                                                                )
+                                                            },
+                                                            onCycleReason = {
+                                                                controller.cycleStudentReason(
+                                                                    student.subgroupIndex,
+                                                                    student.studentName
+                                                                )
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                                if (rowPair.size == 1) {
+                                                    Spacer(modifier = Modifier.weight(1f))
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        itemsIndexed(
+                                            items = students,
+                                            key = { _, item -> "${item.subgroupIndex}:${item.globalNum}:${item.studentName}" }
+                                        ) { _, student ->
+                                            val mark = ScheduleCalculator.resolveStudentMark(
+                                                record = record,
+                                                subgroupIndex = student.subgroupIndex,
+                                                studentName = student.studentName,
+                                                classCount = classCount
+                                            )
+                                            StudentAttendanceCard(
+                                                student = student,
+                                                mark = mark,
+                                                classCount = classCount,
+                                                config = config,
+                                                onToggleWholeDay = {
+                                                    controller.toggleStudentWholeDay(
+                                                        student.subgroupIndex,
+                                                        student.studentName
+                                                    )
+                                                },
+                                                onToggleClass = { classIndex ->
+                                                    controller.toggleStudentClass(
+                                                        student.subgroupIndex,
+                                                        student.studentName,
+                                                        classIndex
+                                                    )
+                                                },
+                                                onCycleReason = {
+                                                    controller.cycleStudentReason(
+                                                        student.subgroupIndex,
+                                                        student.studentName
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            detailPane = {
+                AnimatedPane {
+                    LivePreviewDetailPane(
+                        previewText = livePreviewText,
+                        presentCount = presentCount,
+                        totalStudents = totalStudents,
+                        onCopy = { copyJournalToClipboard() }
+                    )
+                }
+            }
+        )
+    }
+
+    if (showClassesEditor) {
+        DayClassesEditorSheet(
+            classes = daySchedule.classes,
+            uniquePresetClasses = uniquePresetClasses,
+            isCustomEdited = daySchedule.isCustomEdited,
+            isHoliday = daySchedule.isHoliday,
+            onAddClass = { controller.addDayClass(it) },
+            onUpdateClass = { idx, value -> controller.updateDayClass(idx, value) },
+            onRemoveClass = { controller.removeDayClass(it) },
+            onMoveClass = { idx, dir -> controller.moveDayClass(idx, dir) },
+            onResetToSchedule = { controller.resetDayClassesToSchedule() },
+            onDismiss = { showClassesEditor = false }
+        )
+    }
+
+    if (showDatePicker) {
+        val initialMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val picked = Instant.ofEpochMilli(millis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                            controller.selectDate(picked)
+                        }
+                        showDatePicker = false
+                    }
+                ) {
+                    Text("Выбрать", color = JournalColors.Accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("Отмена", color = JournalColors.TextSecondary)
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (showPreviewDialog) {
+        AlertDialog(
+            onDismissRequest = { showPreviewDialog = false },
+            containerColor = JournalColors.Surface,
+            title = {
+                Text(
+                    text = "Превью текста",
+                    color = JournalColors.TextPrimary,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = livePreviewText.ifBlank { "(Пусто)" },
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = JournalColors.TextPrimary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPreviewDialog = false
+                        copyJournalToClipboard()
+                    }
+                ) {
+                    Text("Скопировать", color = JournalColors.Accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPreviewDialog = false }) {
+                    Text("Закрыть", color = JournalColors.TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ClassesSummaryCard(
+    classes: List<String>,
+    isHoliday: Boolean,
+    isCustomEdited: Boolean,
+    onOpenEditor: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = JournalColors.Surface,
+        border = BorderStroke(
+            1.dp,
+            if (isHoliday) JournalColors.Accent.copy(alpha = 0.6f) else JournalColors.Border
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpenEditor)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Пары (${classes.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = JournalColors.TextPrimary
+                    )
+                    if (isHoliday) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = JournalColors.AccentSoft,
+                            border = BorderStroke(1.dp, JournalColors.Accent)
+                        ) {
+                            Text(
+                                text = "Выходной",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = JournalColors.Accent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (isCustomEdited) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = JournalColors.SurfaceElevated,
+                            border = BorderStroke(1.dp, JournalColors.Border)
+                        ) {
+                            Text(
+                                text = "Изменено",
+                                fontSize = 11.sp,
+                                color = JournalColors.Accent,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = JournalColors.SurfaceElevated,
+                    border = BorderStroke(1.dp, JournalColors.Border),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenEditor)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Редактировать пары",
+                            tint = JournalColors.Accent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Изменить",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = JournalColors.TextPrimary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            if (classes.isEmpty()) {
+                Text(
+                    text = if (isHoliday) {
+                        "Выходной день — пар нет. Нажмите «Изменить», чтобы добавить пары вручную."
+                    } else {
+                        "На этот день пар нет. Нажмите «Изменить», если была замена."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = JournalColors.TextSecondary
+                )
+            } else {
+                classes.forEachIndexed { idx, className ->
+                    Text(
+                        text = "${idx + 1}. $className",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = JournalColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(vertical = 1.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExportControlsBlock(
+    exportMode: ExportMode,
+    isPersonal: Boolean,
+    personalIncludeDate: Boolean,
+    onSelectExportMode: (ExportMode) -> Unit,
+    onTogglePersonalIncludeDate: (Boolean) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = exportMode == ExportMode.FULL,
+                onClick = { onSelectExportMode(ExportMode.FULL) },
+                label = { Text("Полный список", fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = JournalColors.AccentSoft,
+                    selectedLabelColor = JournalColors.Accent,
+                    containerColor = JournalColors.Surface,
+                    labelColor = JournalColors.TextSecondary
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = exportMode == ExportMode.FULL,
+                    borderColor = JournalColors.Border,
+                    selectedBorderColor = JournalColors.Accent
+                )
+            )
+            FilterChip(
+                selected = exportMode == ExportMode.ABSENT_ONLY,
+                onClick = { onSelectExportMode(ExportMode.ABSENT_ONLY) },
+                label = { Text("Только с пропусками", fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = JournalColors.AccentSoft,
+                    selectedLabelColor = JournalColors.Accent,
+                    containerColor = JournalColors.Surface,
+                    labelColor = JournalColors.TextSecondary
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = exportMode == ExportMode.ABSENT_ONLY,
+                    borderColor = JournalColors.Border,
+                    selectedBorderColor = JournalColors.Accent
+                )
+            )
+        }
+
+        if (isPersonal) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = JournalColors.Surface,
+                border = BorderStroke(1.dp, JournalColors.Border),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onTogglePersonalIncludeDate(!personalIncludeDate) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Дата в тексте",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = JournalColors.TextPrimary
+                    )
+                    Switch(
+                        checked = personalIncludeDate,
+                        onCheckedChange = onTogglePersonalIncludeDate,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = JournalColors.Accent
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyStudentsCard() {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = JournalColors.Surface,
+        border = BorderStroke(1.dp, JournalColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Список студентов пуст",
+                style = MaterialTheme.typography.titleMedium,
+                color = JournalColors.TextPrimary
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Откройте настройки, чтобы добавить подгруппы и студентов.",
+                style = MaterialTheme.typography.bodySmall,
+                color = JournalColors.TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudentAttendanceCard(
+    student: IndexedStudent,
+    mark: StudentDayMark,
+    classCount: Int,
+    config: JournalConfig,
+    onToggleWholeDay: () -> Unit,
+    onToggleClass: (Int) -> Unit,
+    onCycleReason: () -> Unit
+) {
+    val hasAbsence = mark.marks.any { !it }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = JournalColors.Surface,
+        border = BorderStroke(
+            1.dp,
+            if (hasAbsence) JournalColors.Absent.copy(alpha = 0.45f) else JournalColors.Border
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(enabled = classCount > 0, onClick = onToggleWholeDay)
+                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = student.globalNum.toString().padStart(2, ' '),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    color = JournalColors.TextSecondary
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = student.studentName,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = JournalColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (classCount > 0) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    mark.marks.forEachIndexed { idx, isPresent ->
+                        val symbol = if (isPresent) config.presentSymbol else config.absentSymbol
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (isPresent) JournalColors.PresentBg else JournalColors.AbsentBg
+                                )
+                                .clickable { onToggleClass(idx) }
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = symbol,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isPresent) JournalColors.Present else JournalColors.Absent
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (hasAbsence) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = JournalColors.AccentSoft,
+                    border = BorderStroke(1.dp, JournalColors.Accent),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onCycleReason)
+                ) {
+                    Text(
+                        text = mark.reason?.takeIf { it.isNotBlank() } ?: "—",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = JournalColors.Accent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LivePreviewDetailPane(
+    previewText: String,
+    presentCount: Int,
+    totalStudents: Int,
+    onCopy: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = 12.dp, bottom = 12.dp, end = 16.dp, start = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = JournalColors.Surface,
+            border = BorderStroke(1.dp, JournalColors.Border),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Живое превью",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = JournalColors.Accent
+                    )
+                    Text(
+                        text = "Присутствуют: $presentCount/$totalStudents",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = JournalColors.TextSecondary
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = JournalColors.Border)
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = previewText.ifBlank { "(Пусто)" },
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = JournalColors.TextPrimary
+                    )
+                }
+            }
+        }
+
+        Button(
+            onClick = onCopy,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = JournalColors.Accent,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            )
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Скопировать журнал", fontWeight = FontWeight.SemiBold)
+        }
+    }
+}

@@ -1,0 +1,66 @@
+{
+  "groupName": "ИВТ-21",
+  "referenceMonday": "2026-09-07",
+  "cycleLength": 2,
+  "referenceWeekNumber": 1,
+  "presentSymbol": "+",
+  "absentSymbol": "-",
+  "reasons": ["НЕУВ", "УВ", "ОСВ"],
+  "holidays": ["2026-12-31"],
+  "validUntil": "2026-12-31",
+  "subgroups": [
+    {
+      "name": "Подгруппа А",
+      "students": [
+        "Абрамов А.В.",
+        "Белова К.С.",
+        "Воронов Д.И.",
+        "Громова Е.А.",
+        "Давыдов М.Р."
+      ]
+    },
+    {
+      "name": "Подгруппа Б",
+      "students": [
+        "Егоров Н.П.",
+        "Жукова А.Д.",
+        "Зайцев И.О.",
+        "Ильина Т.В.",
+        "Козлов С.А."
+      ]
+    }
+  ],
+  "schedule": [
+    {
+      "weekNumber": 1,
+      "days": {
+        "MONDAY": ["Математический анализ", "Программирование", "Английский язык"],
+        "TUESDAY": ["Физика", "Алгоритмы и структуры данных"],
+        "WEDNESDAY": ["Дискретная математика", "Базы данных", "Физкультура"],
+        "THURSDAY": ["Операционные системы", "Программирование"],
+        "FRIDAY": ["Философия", "Математический анализ"],
+        "SATURDAY": []
+      }
+    },
+    {
+      "weekNumber": 2,
+      "days": {
+        "MONDAY": ["Математический анализ", "Базы данных", "История"],
+        "TUESDAY": ["Алгоритмы и структуры данных", "Компьютерные сети"],
+        "WEDNESDAY": ["Дискретная математика", "Физика", "Физкультура"],
+        "THURSDAY": ["Операционные системы", "Веб-технологии"],
+        "FRIDAY": ["Английский язык", "Программирование"],
+        "SATURDAY": ["Проектный практикум"]
+      }
+    }
+  ],
+  "exportFormat": {
+    "includeDayOfWeek": true,
+    "includeDate": true,
+    "includeWeekNumber": true,
+    "includeClassesList": true,
+    "includeSubgroupHeaders": true,
+    "studentLineTemplate": "{num} {name} {marks}({reason})",
+    "includeFooterStats": true
+  }
+}

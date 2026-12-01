@@ -1,0 +1,41 @@
+# Personal builds must never be committed
+*personal*.apk
+app/build/outputs/apk/personal/
+*.ap_
+*.aab
+
+# Files for the ART/Dalvik VM
+*.dex
+
+# Java class files
+*.class
+
+# Generated files
+bin/
+gen/
+out/
+release/
+
+# Gradle files
+.gradle/
+build/
+app/build/
+
+# Local configuration file (sdk path, etc)
+local.properties
+
+# Android Studio / IntelliJ
+*.iml
+.idea/
+.navigation/
+captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+
+# Personal config and signing secrets
+app/src/personal/assets/preset.json
+release.jks
+*.jks
+*.keystore
+keystore.properties
