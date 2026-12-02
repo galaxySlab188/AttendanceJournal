@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import com.attendancejournal.app.data.model.DailyAttendanceRecord
 import com.attendancejournal.app.data.model.ExportMode
 import com.attendancejournal.app.data.model.JournalConfig
+import com.attendancejournal.app.data.storage.ConfigLoadOutcome
 import com.attendancejournal.app.data.storage.JournalRepository
 import com.attendancejournal.app.domain.DemoDataFactory
 import com.attendancejournal.app.domain.EffectiveDaySchedule
@@ -24,13 +25,41 @@ class JournalController(private val repository: JournalRepository) {
 
     val isPersonal: Boolean = repository.isPersonalMode()
 
-    var config by mutableStateOf(repository.loadConfig())
+    private val initialOutcome: ConfigLoadOutcome = repository.loadConfigOutcome()
+
+    var config by mutableStateOf(
+        when (initialOutcome) {
+            is ConfigLoadOutcome.Loaded -> initialOutcome.config
+            is ConfigLoadOutcome.Corrupted -> DemoDataFactory.createEmptyTemplate()
+            is ConfigLoadOutcome.PersonalPresetError -> DemoDataFactory.createEmptyTemplate()
+        }
+    )
+        private set
+
+    var configLoadError by mutableStateOf<String?>(
+        when (initialOutcome) {
+            is ConfigLoadOutcome.Loaded -> null
+            is ConfigLoadOutcome.Corrupted -> buildString {
+                append(initialOutcome.message)
+                if (initialOutcome.backupFileName != null) {
+                    append(" Резервная копия: ${initialOutcome.backupFileName}.")
+                }
+                append(" Импортируйте рабочий JSON или сбросьте шаблон вручную.")
+            }
+            is ConfigLoadOutcome.PersonalPresetError -> initialOutcome.message
+        }
+    )
         private set
 
     var selectedDate by mutableStateOf(LocalDate.now())
         private set
 
-    var record by mutableStateOf(repository.loadAttendance(LocalDate.now()))
+    private val initialAttendance = repository.loadAttendanceOutcome(LocalDate.now())
+
+    var record by mutableStateOf(initialAttendance.record)
+        private set
+
+    var attendanceWarning by mutableStateOf(initialAttendance.warningMessage)
         private set
 
     var exportMode by mutableStateOf(ExportMode.FULL)
@@ -46,7 +75,7 @@ class JournalController(private val repository: JournalRepository) {
         private set
 
     var currentScreen by mutableStateOf(
-        if (!isPersonal && !repository.hasSavedUniversalConfig()) {
+        if (!isPersonal && initialOutcome is ConfigLoadOutcome.Loaded && initialOutcome.isFirstRun) {
             AppScreen.ONBOARDING
         } else {
             AppScreen.ATTENDANCE
@@ -57,9 +86,24 @@ class JournalController(private val repository: JournalRepository) {
     val daySchedule: EffectiveDaySchedule
         get() = ScheduleCalculator.effectiveClassesForDay(config, selectedDate, record)
 
+    fun dismissAttendanceWarning() {
+        attendanceWarning = null
+    }
+
+    fun resolveCorruptedConfigWithEmptyTemplate() {
+        if (isPersonal) return
+        val empty = DemoDataFactory.createEmptyTemplate()
+        repository.saveConfig(empty)
+        config = empty
+        configLoadError = null
+        currentScreen = AppScreen.SETTINGS
+    }
+
     fun selectDate(date: LocalDate) {
         selectedDate = date
-        record = repository.loadAttendance(date)
+        val outcome = repository.loadAttendanceOutcome(date)
+        record = outcome.record
+        attendanceWarning = outcome.warningMessage
     }
 
     fun stepDate(days: Long) {
@@ -233,6 +277,7 @@ class JournalController(private val repository: JournalRepository) {
         val demo = DemoDataFactory.createDemoConfig()
         repository.saveConfig(demo)
         config = demo
+        configLoadError = null
         currentScreen = AppScreen.ATTENDANCE
     }
 
@@ -241,6 +286,7 @@ class JournalController(private val repository: JournalRepository) {
         val empty = DemoDataFactory.createEmptyTemplate()
         repository.saveConfig(empty)
         config = empty
+        configLoadError = null
         currentScreen = if (openSettingsImmediately) AppScreen.SETTINGS else AppScreen.ATTENDANCE
     }
 
@@ -258,6 +304,7 @@ class JournalController(private val repository: JournalRepository) {
         val normalized = newConfig.normalized()
         repository.saveConfig(normalized)
         config = normalized
+        configLoadError = null
         val nextCount = daySchedule.classes.size
         val adjustedMarks = adjustAllExistingMarks(record, nextCount)
         if (adjustedMarks != record.studentMarks) {
@@ -270,7 +317,13 @@ class JournalController(private val repository: JournalRepository) {
 
     fun importConfig(uri: Uri): Result<JournalConfig> =
         repository.importConfigFromUri(uri).onSuccess { imported ->
-            saveUpdatedConfig(imported)
+            config = imported
+            configLoadError = null
+            val nextCount = daySchedule.classes.size
+            val adjustedMarks = adjustAllExistingMarks(record, nextCount)
+            if (adjustedMarks != record.studentMarks) {
+                saveAndApplyRecord(record.copy(studentMarks = adjustedMarks))
+            }
         }
 
     private fun updateStudentMark(

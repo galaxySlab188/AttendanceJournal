@@ -61,8 +61,8 @@ android {
         applicationId = "com.attendancejournal.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -76,12 +76,14 @@ android {
             applicationIdSuffix = ".universal"
             versionNameSuffix = "-universal"
             buildConfigField("boolean", "IS_PERSONAL", "false")
+            resValue("string", "app_name", "Журнал посещаемости")
         }
         create("personal") {
             dimension = "edition"
             applicationIdSuffix = ".personal"
             versionNameSuffix = "-personal"
             buildConfigField("boolean", "IS_PERSONAL", "true")
+            resValue("string", "app_name", "Журнал (Личный)")
         }
     }
 
@@ -125,6 +127,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     packaging {

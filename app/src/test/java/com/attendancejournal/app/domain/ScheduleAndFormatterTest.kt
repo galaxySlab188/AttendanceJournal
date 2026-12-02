@@ -7,11 +7,15 @@ import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.model.StudentDayMark
 import com.attendancejournal.app.data.model.SubgroupConfig
 import com.attendancejournal.app.data.model.WeekSchedule
+import com.attendancejournal.app.data.storage.ConfigLoadOutcome
+import com.attendancejournal.app.data.storage.ConfigStorageHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.nio.file.Files
 import java.time.LocalDate
 
 class ScheduleAndFormatterTest {
@@ -202,5 +206,82 @@ class ScheduleAndFormatterTest {
             2 Петров Петр ---(УВ)
         """.trimIndent()
         assertEquals(expectedAbsentOnly, absentOnly)
+    }
+
+    @Test
+    fun `legacy json without new fields and with unknown keys decodes safely`() {
+        val legacyJson = """
+            {
+              "groupName": "Старая группа",
+              "referenceMonday": "2026-09-07",
+              "cycleLength": 2,
+              "referenceWeekNumber": 1,
+              "legacyUnusedField": "ignore-me",
+              "subgroups": [
+                { "name": "А", "students": ["Иванов И."] }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = ConfigStorageHelper.decodeConfig(legacyJson).getOrThrow()
+        assertEquals("Старая группа", parsed.groupName)
+        assertEquals(emptyList<String>(), parsed.holidays)
+        assertNull(parsed.validUntil)
+        assertEquals(2, parsed.schedule.size)
+        assertEquals(listOf("НЕУВ", "УВ", "ОСВ"), parsed.reasons)
+    }
+
+    @Test
+    fun `invalid import fails safely without overwriting existing config and corrupted config creates backup`() {
+        val tempDir = Files.createTempDirectory("journal_storage_test").toFile()
+        try {
+            val configFile = tempDir.resolve("config.json")
+            val validConfig = JournalConfig(
+                groupName = "Сохранённая группа",
+                holidays = listOf("2026-12-31"),
+                validUntil = "2026-12-31"
+            ).normalized()
+            ConfigStorageHelper.writeTextAtomically(configFile, ConfigStorageHelper.encodeConfig(validConfig))
+
+            val brokenImportResult = ConfigStorageHelper.importAndPersistConfig("{ broken json", configFile)
+            assertTrue(brokenImportResult.isFailure)
+
+            val reloaded = ConfigStorageHelper.loadUniversalConfigFile(configFile) {
+                DemoDataFactory.createEmptyTemplate()
+            }
+            assertTrue(reloaded is ConfigLoadOutcome.Loaded)
+            assertEquals("Сохранённая группа", (reloaded as ConfigLoadOutcome.Loaded).config.groupName)
+
+            configFile.writeText("{ corrupted on disk", Charsets.UTF_8)
+            val corruptedOutcome = ConfigStorageHelper.loadUniversalConfigFile(configFile) {
+                DemoDataFactory.createEmptyTemplate()
+            }
+            assertTrue(corruptedOutcome is ConfigLoadOutcome.Corrupted)
+            val backupFile = tempDir.resolve("config.json.bak")
+            assertTrue(backupFile.exists())
+            assertEquals("{ corrupted on disk", backupFile.readText(Charsets.UTF_8))
+
+            val oversized = ByteArray(ConfigStorageHelper.MAX_IMPORT_BYTES + 10) { 'a'.code.toByte() }
+            val oomCheck = runCatching {
+                ConfigStorageHelper.readStreamWithLimit(ByteArrayInputStream(oversized))
+            }
+            assertTrue(oomCheck.isFailure)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `preset example json parses cleanly with validUntil and holidays`() {
+        val candidates = listOf(
+            java.io.File("src/personal/preset.example.json"),
+            java.io.File("app/src/personal/preset.example.json")
+        )
+        val exampleFile = candidates.firstOrNull { it.exists() }
+            ?: error("preset.example.json not found")
+        val parsed = ConfigStorageHelper.decodeConfig(exampleFile.readText(Charsets.UTF_8)).getOrThrow()
+        assertEquals("2026-12-31", parsed.validUntil)
+        assertEquals(listOf("2026-12-31"), parsed.holidays)
+        assertTrue(parsed.subgroups.sumOf { it.students.size } > 0)
     }
 }

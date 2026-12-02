@@ -10,11 +10,23 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.storage.JournalRepository
 import com.attendancejournal.app.ui.screens.AttendanceScreen
@@ -23,6 +35,7 @@ import com.attendancejournal.app.ui.screens.SettingsScreen
 import com.attendancejournal.app.ui.state.AppScreen
 import com.attendancejournal.app.ui.state.JournalController
 import com.attendancejournal.app.ui.theme.AttendanceJournalTheme
+import com.attendancejournal.app.ui.theme.JournalColors
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,31 +86,97 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                when (controller.currentScreen) {
-                    AppScreen.ONBOARDING -> {
-                        OnboardingScreen(
-                            onLoadDemo = { controller.finishOnboardingWithDemo() },
-                            onStartEmpty = { controller.finishOnboardingWithEmpty(openSettingsImmediately = true) },
-                            onImportJson = { importLauncher.launch(arrayOf("application/json", "*/*")) }
-                        )
+                val warning = controller.attendanceWarning
+                LaunchedEffect(warning) {
+                    if (warning != null) {
+                        Toast.makeText(context, warning, Toast.LENGTH_LONG).show()
+                        controller.dismissAttendanceWarning()
+                    }
+                }
+
+                val loadError = controller.configLoadError
+                if (loadError != null && controller.isPersonal) {
+                    Scaffold(containerColor = JournalColors.Background) { padding ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(padding)
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "Ошибка конфигурации",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = JournalColors.Absent
+                            )
+                            Text(
+                                text = loadError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = JournalColors.TextPrimary,
+                                modifier = Modifier.padding(top = 12.dp)
+                            )
+                        }
+                    }
+                } else {
+                    when (controller.currentScreen) {
+                        AppScreen.ONBOARDING -> {
+                            OnboardingScreen(
+                                onLoadDemo = { controller.finishOnboardingWithDemo() },
+                                onStartEmpty = { controller.finishOnboardingWithEmpty(openSettingsImmediately = true) },
+                                onImportJson = { importLauncher.launch(arrayOf("application/json", "*/*")) }
+                            )
+                        }
+
+                        AppScreen.ATTENDANCE -> {
+                            AttendanceScreen(controller = controller)
+                        }
+
+                        AppScreen.SETTINGS -> {
+                            BackHandler { controller.closeSettings() }
+                            SettingsScreen(
+                                initialConfig = controller.config,
+                                onSave = { updated -> controller.saveUpdatedConfig(updated) },
+                                onBack = { controller.closeSettings() },
+                                onExportJson = { configToExport ->
+                                    pendingExportConfig = configToExport
+                                    exportLauncher.launch("attendance-config.json")
+                                },
+                                onImportJson = {
+                                    importLauncher.launch(arrayOf("application/json", "*/*"))
+                                }
+                            )
+                        }
                     }
 
-                    AppScreen.ATTENDANCE -> {
-                        AttendanceScreen(controller = controller)
-                    }
-
-                    AppScreen.SETTINGS -> {
-                        BackHandler { controller.closeSettings() }
-                        SettingsScreen(
-                            initialConfig = controller.config,
-                            onSave = { updated -> controller.saveUpdatedConfig(updated) },
-                            onBack = { controller.closeSettings() },
-                            onExportJson = { configToExport ->
-                                pendingExportConfig = configToExport
-                                exportLauncher.launch("attendance-config.json")
+                    if (loadError != null && !controller.isPersonal) {
+                        AlertDialog(
+                            onDismissRequest = {},
+                            containerColor = JournalColors.Surface,
+                            title = {
+                                Text(
+                                    text = "Повреждён файл настроек",
+                                    color = JournalColors.Absent
+                                )
                             },
-                            onImportJson = {
-                                importLauncher.launch(arrayOf("application/json", "*/*"))
+                            text = {
+                                Text(
+                                    text = loadError,
+                                    color = JournalColors.TextPrimary
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }
+                                ) {
+                                    Text("Импортировать JSON", color = JournalColors.Accent)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { controller.resolveCorruptedConfigWithEmptyTemplate() }
+                                ) {
+                                    Text("Сбросить на пустой", color = JournalColors.TextSecondary)
+                                }
                             }
                         )
                     }
