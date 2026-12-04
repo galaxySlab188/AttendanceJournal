@@ -46,11 +46,11 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            AttendanceJournalTheme {
-                val context = LocalContext.current
-                val controller = remember {
-                    JournalController(JournalRepository(context.applicationContext))
-                }
+            val context = LocalContext.current
+            val controller = remember {
+                JournalController(JournalRepository(context.applicationContext))
+            }
+            AttendanceJournalTheme(dynamicColor = controller.useDynamicColor) {
                 var pendingExportConfig by remember { mutableStateOf<JournalConfig?>(null) }
 
                 val exportLauncher = rememberLauncherForActivityResult(
@@ -135,6 +135,8 @@ class MainActivity : ComponentActivity() {
                             BackHandler { controller.closeSettings() }
                             SettingsScreen(
                                 initialConfig = controller.config,
+                                useDynamicColor = controller.useDynamicColor,
+                                onToggleDynamicColor = { controller.setUseDynamicColorValue(it) },
                                 onSave = { updated -> controller.saveUpdatedConfig(updated) },
                                 onBack = { controller.closeSettings() },
                                 onExportJson = { configToExport ->

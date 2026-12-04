@@ -389,7 +389,7 @@ fun DayClassesEditorSheet(
                     },
                     enabled = composedPreview.isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = JournalColors.Accent,
+                        containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier.weight(1f)

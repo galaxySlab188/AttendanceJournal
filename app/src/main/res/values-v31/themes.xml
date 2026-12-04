@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.AttendanceJournal" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/journal_background</item>
+        <item name="android:windowSplashScreenBackground">@color/journal_background</item>
+    </style>
+</resources>

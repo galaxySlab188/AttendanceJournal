@@ -1,5 +1,6 @@
 package com.attendancejournal.app.ui.screens
 
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -11,15 +12,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -97,6 +100,8 @@ private enum class SettingsTab(val title: String) {
 @Composable
 fun SettingsScreen(
     initialConfig: JournalConfig,
+    useDynamicColor: Boolean = false,
+    onToggleDynamicColor: (Boolean) -> Unit = {},
     onSave: (JournalConfig) -> Unit,
     onBack: () -> Unit,
     onExportJson: (JournalConfig) -> Unit,
@@ -119,7 +124,11 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                            )
+                        )
                 ) {
                     Row(
                         modifier = Modifier
@@ -154,7 +163,7 @@ fun SettingsScreen(
                             },
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = JournalColors.Accent,
+                                containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
@@ -195,7 +204,11 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding()
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                    )
+                )
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
@@ -219,6 +232,8 @@ fun SettingsScreen(
 
                 SettingsTab.FORMAT -> FormatSettingsTab(
                     config = draft,
+                    useDynamicColor = useDynamicColor,
+                    onToggleDynamicColor = onToggleDynamicColor,
                     onChange = { draft = it }
                 )
 
@@ -582,9 +597,32 @@ private fun ScheduleSettingsTab(
 @Composable
 private fun FormatSettingsTab(
     config: JournalConfig,
+    useDynamicColor: Boolean,
+    onToggleDynamicColor: (Boolean) -> Unit,
     onChange: (JournalConfig) -> Unit
 ) {
     val fmt = config.exportFormat
+
+    // WHY: Переключатель Material You скрывается на Android 8–11 (API 26–30),
+    // так как системные динамические цвета доступны только начиная с Android 12 (API 31).
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = JournalColors.Surface,
+            border = BorderStroke(1.dp, JournalColors.Border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text("Оформление (Android 12+)", style = MaterialTheme.typography.titleSmall, color = JournalColors.TextPrimary)
+                Spacer(modifier = Modifier.height(6.dp))
+                FormatSwitchRow(
+                    title = "Динамические цвета (Material You)",
+                    checked = useDynamicColor,
+                    onCheckedChange = onToggleDynamicColor
+                )
+            }
+        }
+    }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -749,7 +787,7 @@ private fun JsonSettingsTab(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = JournalColors.Accent,
+            containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary
         )
     ) {

@@ -74,6 +74,9 @@ class JournalController(private val repository: JournalRepository) {
     )
         private set
 
+    var useDynamicColor by mutableStateOf(repository.loadUseDynamicColor())
+        private set
+
     var currentScreen by mutableStateOf(
         if (!isPersonal && initialOutcome is ConfigLoadOutcome.Loaded && initialOutcome.isFirstRun) {
             AppScreen.ONBOARDING
@@ -254,6 +257,11 @@ class JournalController(private val repository: JournalRepository) {
         if (isPersonal) {
             repository.savePersonalIncludeDate(includeDate)
         }
+    }
+
+    fun setUseDynamicColorValue(enabled: Boolean) {
+        useDynamicColor = enabled
+        repository.saveUseDynamicColor(enabled)
     }
 
     fun buildFormattedJournal(): String {

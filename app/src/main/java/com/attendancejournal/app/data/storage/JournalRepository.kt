@@ -3,6 +3,7 @@ package com.attendancejournal.app.data.storage
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.edit
 import com.attendancejournal.app.BuildConfig
 import com.attendancejournal.app.data.model.DailyAttendanceRecord
 import com.attendancejournal.app.data.model.JournalConfig
@@ -32,7 +33,14 @@ class JournalRepository(private val context: Context) {
         }
 
     fun savePersonalIncludeDate(includeDate: Boolean) {
-        prefs.edit().putBoolean("personal_include_date", includeDate).apply()
+        prefs.edit { putBoolean("personal_include_date", includeDate) }
+    }
+
+    fun loadUseDynamicColor(): Boolean =
+        prefs.getBoolean("use_dynamic_color", false)
+
+    fun saveUseDynamicColor(enabled: Boolean) {
+        prefs.edit { putBoolean("use_dynamic_color", enabled) }
     }
 
     fun isPersonalMode(): Boolean = BuildConfig.IS_PERSONAL

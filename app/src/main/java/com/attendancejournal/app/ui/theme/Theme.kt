@@ -1,10 +1,15 @@
 package com.attendancejournal.app.ui.theme
 
+import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +48,24 @@ private val DarkColorScheme = darkColorScheme(
     error = JournalColors.Absent
 )
 
+private val LightColorScheme = lightColorScheme(
+    primary = Color(0xFFD95700),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFE5D3),
+    onPrimaryContainer = Color(0xFF3E1600),
+    secondary = Color(0xFF565664),
+    onSecondary = Color(0xFFFFFFFF),
+    background = Color(0xFFF7F7FA),
+    onBackground = Color(0xFF141418),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF141418),
+    surfaceVariant = Color(0xFFEDEDF2),
+    onSurfaceVariant = Color(0xFF5A5A68),
+    outline = Color(0xFFD5D5E0),
+    outlineVariant = Color(0xFFE3E3EC),
+    error = Color(0xFFD32F2F)
+)
+
 private val AppTypography = Typography(
     titleLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,
@@ -71,9 +94,25 @@ private val AppTypography = Typography(
 )
 
 @Composable
-fun AttendanceJournalTheme(content: @Composable () -> Unit) {
+fun AttendanceJournalTheme(
+    darkTheme: Boolean = true,
+    dynamicColor: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    // WHY: Динамические цвета Material You (dynamicDarkColorScheme / dynamicLightColorScheme)
+    // доступны только на Android 12+ (API 31, Build.VERSION_CODES.S); их вызов на API 26–30
+    // вызывает краш из-за отсутствия системных цветовых ресурсов @android:color/system_*.
+    val useDynamicColor = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val colorScheme = when {
+        useDynamicColor && darkTheme -> dynamicDarkColorScheme(context)
+        useDynamicColor && !darkTheme -> dynamicLightColorScheme(context)
+        darkTheme -> DarkColorScheme
+        else -> LightColorScheme
+    }
+
     MaterialTheme(
-        colorScheme = DarkColorScheme,
+        colorScheme = colorScheme,
         typography = AppTypography,
         content = content
     )

@@ -1,5 +1,6 @@
 package com.attendancejournal.app.ui.screens
 
+import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -13,15 +14,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -58,7 +61,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
@@ -73,8 +76,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,8 +115,7 @@ fun AttendanceScreen(controller: JournalController) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    @Suppress("DEPRECATION")
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showWeekMenu by remember { mutableStateOf(false) }
@@ -121,7 +123,7 @@ fun AttendanceScreen(controller: JournalController) {
     var showClassesEditor by remember { mutableStateOf(false) }
 
     val dateFormatter = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy") }
-    val adaptiveInfo = currentWindowAdaptiveInfo()
+    val adaptiveInfo = currentWindowAdaptiveInfoV2()
     val scaffoldDirective = calculatePaneScaffoldDirective(adaptiveInfo)
     val navigator = rememberListDetailPaneScaffoldNavigator<Any>(
         scaffoldDirective = scaffoldDirective
@@ -190,8 +192,8 @@ fun AttendanceScreen(controller: JournalController) {
     val livePreviewText = controller.buildFormattedJournal()
 
     fun copyJournalToClipboard() {
-        clipboardManager.setText(AnnotatedString(livePreviewText))
         scope.launch {
+            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("journal", livePreviewText)))
             snackbarHostState.showSnackbar("Журнал скопирован в буфер обмена")
         }
     }
@@ -208,7 +210,11 @@ fun AttendanceScreen(controller: JournalController) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                            )
+                        )
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     Row(
@@ -401,7 +407,11 @@ fun AttendanceScreen(controller: JournalController) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(
+                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                                )
+                            )
                     ) {
                         HorizontalDivider(color = JournalColors.Border)
                         Row(
@@ -435,7 +445,7 @@ fun AttendanceScreen(controller: JournalController) {
                                 onClick = { copyJournalToClipboard() },
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = JournalColors.Accent,
+                                    containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
@@ -460,7 +470,15 @@ fun AttendanceScreen(controller: JournalController) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .then(if (isTwoPane) Modifier.navigationBarsPadding() else Modifier),
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                        if (isTwoPane) {
+                            WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                        } else {
+                            WindowInsetsSides.Horizontal
+                        }
+                    )
+                ),
             listPane = {
                 AnimatedPane {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1116,7 +1134,7 @@ private fun LivePreviewDetailPane(
                 .height(48.dp),
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = JournalColors.Accent,
+                containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
             )
         ) {
