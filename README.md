@@ -61,7 +61,7 @@ flowchart LR
 ## Установка готового APK без ручной сборки
 
 Если вы не хотите собирать проект в Android Studio / Gradle:
-1. Скачайте релизный APK (`*-universal-release.apk`) со страницы **GitHub Releases** (или соберите его локально из исходников; предыдущий релиз также сохранялся в `releases/`).
+1. Скачайте файл [`releases/AttendanceJournal-1.0.2-universal-release.apk`](releases/AttendanceJournal-1.0.2-universal-release.apk) (или со страницы **GitHub Releases**).
 2. Разрешите установку из неизвестных источников на Android 8.0+ и установите APK.
 3. При первом запуске нажмите **«Загрузить демо-данные»** для теста или **«Начать с пустого шаблона»**, чтобы сразу внести свою группу.
 
