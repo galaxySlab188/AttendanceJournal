@@ -39,3 +39,9 @@ release.jks
 *.jks
 *.keystore
 keystore.properties
+.env
+.env.*
+*.db
+*.sqlite
+*.key
+*.pem
