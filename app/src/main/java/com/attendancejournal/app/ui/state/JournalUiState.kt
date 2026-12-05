@@ -9,10 +9,15 @@ import com.attendancejournal.app.data.model.ExportMode
 import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.storage.ConfigLoadOutcome
 import com.attendancejournal.app.data.storage.JournalRepository
+import com.attendancejournal.app.domain.ApplyStatsResult
 import com.attendancejournal.app.domain.DemoDataFactory
 import com.attendancejournal.app.domain.EffectiveDaySchedule
 import com.attendancejournal.app.domain.JournalFormatter
 import com.attendancejournal.app.domain.ScheduleCalculator
+import com.attendancejournal.app.domain.StatsCalculator
+import com.attendancejournal.app.domain.excel.ExcelReportBuilder
+import com.attendancejournal.app.domain.excel.ExcelReportDataset
+import com.attendancejournal.app.domain.excel.ExcelSanitizer
 import java.time.LocalDate
 
 enum class AppScreen {
@@ -322,6 +327,37 @@ class JournalController(private val repository: JournalRepository) {
 
     fun exportConfig(uri: Uri, targetConfig: JournalConfig): Result<Unit> =
         repository.exportConfigToUri(uri, targetConfig)
+
+    fun buildExcelDataset(): ExcelReportDataset =
+        ExcelReportBuilder.fromDayRecord(config = config, date = selectedDate, record = record)
+
+    fun suggestExcelFileName(): String {
+        val slug = ExcelSanitizer.safeFileSlug(config.groupName)
+        return "attendance_${slug}_$selectedDate.xlsx"
+    }
+
+    fun exportExcel(uri: Uri): Result<Unit> =
+        repository.exportExcelToUri(uri, buildExcelDataset())
+
+    fun createShareableExcelUri(): Result<Uri> =
+        repository.createShareableExcelFile(buildExcelDataset(), selectedDate.toString())
+
+    fun recordSelectedDayIntoStats(): ApplyStatsResult {
+        val res = StatsCalculator.applySessionToStats(
+            config = config,
+            sessionDateIso = selectedDate.toString(),
+            record = record
+        )
+        if (res.applied) {
+            config = repository.persistStats(res.stats, config)
+        }
+        return res
+    }
+
+    fun resetCumulativeStats() {
+        val clean = StatsCalculator.resetStats(config)
+        config = repository.persistStats(clean, config)
+    }
 
     fun importConfig(uri: Uri): Result<JournalConfig> =
         repository.importConfigFromUri(uri).onSuccess { imported ->

@@ -1,7 +1,10 @@
 package com.attendancejournal.app.ui.screens
 
 import android.content.ClipData
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,9 +36,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
@@ -52,6 +57,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -78,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +95,7 @@ import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.model.StudentDayMark
 import com.attendancejournal.app.data.model.toRussianShortName
 import com.attendancejournal.app.domain.ScheduleCalculator
+import com.attendancejournal.app.ui.components.AttendanceStatsSheet
 import com.attendancejournal.app.ui.components.DayClassesEditorSheet
 import com.attendancejournal.app.ui.state.JournalController
 import com.attendancejournal.app.ui.theme.JournalColors
@@ -116,11 +124,45 @@ fun AttendanceScreen(controller: JournalController) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
+    val context = LocalContext.current
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showWeekMenu by remember { mutableStateOf(false) }
     var showPreviewDialog by remember { mutableStateOf(false) }
     var showClassesEditor by remember { mutableStateOf(false) }
+    var showStatsSheet by remember { mutableStateOf(false) }
+    var showExcelDialog by remember { mutableStateOf(false) }
+
+    val excelSaveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+    ) { uri ->
+        if (uri != null) {
+            controller.exportExcel(uri)
+                .onSuccess {
+                    scope.launch { snackbarHostState.showSnackbar("Ведомость .xlsx сохранена") }
+                }
+                .onFailure { err ->
+                    scope.launch { snackbarHostState.showSnackbar("Ошибка Excel: ${err.message}") }
+                }
+        }
+    }
+
+    fun shareExcelViaSheet() {
+        controller.createShareableExcelUri()
+            .onSuccess { uri ->
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(sendIntent, "Отправить ведомость (.xlsx)"))
+            }
+            .onFailure { err ->
+                scope.launch { snackbarHostState.showSnackbar("Ошибка экспорта Excel: ${err.message}") }
+            }
+    }
 
     val dateFormatter = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy") }
     val adaptiveInfo = currentWindowAdaptiveInfoV2()
@@ -240,6 +282,13 @@ fun AttendanceScreen(controller: JournalController) {
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showStatsSheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BarChart,
+                                    contentDescription = "Статистика",
+                                    tint = JournalColors.Accent
+                                )
+                            }
                             if (!isTwoPane) {
                                 IconButton(onClick = { showPreviewDialog = true }) {
                                     Icon(
@@ -441,6 +490,22 @@ fun AttendanceScreen(controller: JournalController) {
                                 )
                             }
 
+                            OutlinedButton(
+                                onClick = { showExcelDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, JournalColors.Border),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GridOn,
+                                    contentDescription = "Экспорт в Excel (.xlsx)",
+                                    tint = JournalColors.Present,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(".xlsx", color = JournalColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+
                             Button(
                                 onClick = { copyJournalToClipboard() },
                                 shape = RoundedCornerShape(12.dp),
@@ -448,15 +513,15 @@ fun AttendanceScreen(controller: JournalController) {
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.ContentCopy,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Скопировать журнал", fontWeight = FontWeight.SemiBold)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Скопировать", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -627,7 +692,8 @@ fun AttendanceScreen(controller: JournalController) {
                         previewText = livePreviewText,
                         presentCount = presentCount,
                         totalStudents = totalStudents,
-                        onCopy = { copyJournalToClipboard() }
+                        onCopy = { copyJournalToClipboard() },
+                        onOpenExcel = { showExcelDialog = true }
                     )
                 }
             }
@@ -677,6 +743,64 @@ fun AttendanceScreen(controller: JournalController) {
         ) {
             DatePicker(state = datePickerState)
         }
+    }
+
+    if (showStatsSheet) {
+        AttendanceStatsSheet(
+            config = config,
+            selectedDateIso = selectedDate.toString(),
+            hasClassesOnSelectedDate = classCount > 0,
+            onRecordSelectedDay = {
+                val res = controller.recordSelectedDayIntoStats()
+                scope.launch { snackbarHostState.showSnackbar(res.message) }
+            },
+            onResetStats = {
+                controller.resetCumulativeStats()
+                scope.launch { snackbarHostState.showSnackbar("Статистика сброшена") }
+            },
+            onDismiss = { showStatsSheet = false }
+        )
+    }
+
+    if (showExcelDialog) {
+        AlertDialog(
+            onDismissRequest = { showExcelDialog = false },
+            containerColor = JournalColors.Surface,
+            title = {
+                Text(
+                    text = "Экспорт в Excel (.xlsx)",
+                    color = JournalColors.TextPrimary,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = {
+                Text(
+                    text = "Файл: ${controller.suggestExcelFileName()}\nСформировано автономным OOXML-движком (без внешних библиотек).",
+                    color = JournalColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExcelDialog = false
+                        excelSaveLauncher.launch(controller.suggestExcelFileName())
+                    }
+                ) {
+                    Text("Сохранить (.xlsx)", color = JournalColors.Accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showExcelDialog = false
+                        shareExcelViaSheet()
+                    }
+                ) {
+                    Text("Поделиться", color = JournalColors.TextPrimary)
+                }
+            }
+        )
     }
 
     if (showPreviewDialog) {
@@ -1071,7 +1195,8 @@ private fun LivePreviewDetailPane(
     previewText: String,
     presentCount: Int,
     totalStudents: Int,
-    onCopy: () -> Unit
+    onCopy: () -> Unit,
+    onOpenExcel: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -1127,24 +1252,45 @@ private fun LivePreviewDetailPane(
             }
         }
 
-        Button(
-            onClick = onCopy,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.ContentCopy,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Скопировать журнал", fontWeight = FontWeight.SemiBold)
+            OutlinedButton(
+                onClick = onOpenExcel,
+                modifier = Modifier.height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, JournalColors.Border)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GridOn,
+                    contentDescription = null,
+                    tint = JournalColors.Present,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Excel (.xlsx)", color = JournalColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+            }
+
+            Button(
+                onClick = onCopy,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Скопировать журнал", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

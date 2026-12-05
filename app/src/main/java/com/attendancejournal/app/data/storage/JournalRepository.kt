@@ -3,11 +3,16 @@ package com.attendancejournal.app.data.storage
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import com.attendancejournal.app.BuildConfig
 import com.attendancejournal.app.data.model.DailyAttendanceRecord
 import com.attendancejournal.app.data.model.JournalConfig
+import com.attendancejournal.app.data.model.JournalStats
 import com.attendancejournal.app.domain.DemoDataFactory
+import com.attendancejournal.app.domain.excel.CustomOoxmlExporter
+import com.attendancejournal.app.domain.excel.ExcelReportDataset
+import com.attendancejournal.app.domain.excel.ExcelSanitizer
 import java.io.File
 import java.time.LocalDate
 
@@ -18,8 +23,14 @@ class JournalRepository(private val context: Context) {
     private val configFile: File
         get() = File(context.filesDir, "config.json")
 
+    private val personalStatsFile: File
+        get() = File(context.filesDir, "personal_stats.json")
+
     private val attendanceDir: File
         get() = File(context.filesDir, "attendance").apply { mkdirs() }
+
+    private val exportsDir: File
+        get() = File(context.cacheDir, "exports").apply { mkdirs() }
 
     private val prefs by lazy {
         context.getSharedPreferences("attendance_ui_prefs", Context.MODE_PRIVATE)
@@ -54,7 +65,13 @@ class JournalRepository(private val context: Context) {
                     ConfigStorageHelper.readStreamWithLimit(input)
                 }
                 val parsed = ConfigStorageHelper.decodeConfig(raw).getOrThrow()
-                ConfigLoadOutcome.Loaded(config = parsed, isFirstRun = false)
+                val persistedStats = loadPersonalStatsOverlay()
+                val merged = if (persistedStats != null) {
+                    parsed.copy(stats = persistedStats).normalized()
+                } else {
+                    parsed
+                }
+                ConfigLoadOutcome.Loaded(config = merged, isFirstRun = false)
             }.getOrElse { err ->
                 ConfigLoadOutcome.PersonalPresetError(
                     "Ошибка загрузки встроенного preset.json: ${err.message ?: "повреждён или отсутствует"}"
@@ -64,6 +81,48 @@ class JournalRepository(private val context: Context) {
         return ConfigStorageHelper.loadUniversalConfigFile(
             configFile = configFile,
             defaultEmpty = { DemoDataFactory.createEmptyTemplate() }
+        )
+    }
+
+    private fun loadPersonalStatsOverlay(): JournalStats? {
+        if (!personalStatsFile.exists()) return null
+        return runCatching {
+            val raw = personalStatsFile.readText(Charsets.UTF_8)
+            ConfigStorageHelper.json.decodeFromString(JournalStats.serializer(), raw)
+        }.getOrNull()
+    }
+
+    fun persistStats(stats: JournalStats, currentConfig: JournalConfig): JournalConfig {
+        val totalStudents = currentConfig.subgroups.sumOf { it.students.size }
+        val normalizedStats = stats.normalized(totalStudents)
+        val updatedConfig = currentConfig.copy(stats = normalizedStats).normalized()
+        if (isPersonalMode()) {
+            val encoded = ConfigStorageHelper.json.encodeToString(JournalStats.serializer(), normalizedStats)
+            ConfigStorageHelper.writeTextAtomically(personalStatsFile, encoded)
+        } else {
+            saveConfig(updatedConfig)
+        }
+        return updatedConfig
+    }
+
+    fun exportExcelToUri(uri: Uri, dataset: ExcelReportDataset): Result<Unit> = runCatching {
+        context.contentResolver.openOutputStream(uri, "w")?.use { out ->
+            CustomOoxmlExporter.export(dataset, out)
+            out.flush()
+        } ?: error("Не удалось открыть файл для записи")
+    }
+
+    fun createShareableExcelFile(dataset: ExcelReportDataset, isoDate: String): Result<Uri> = runCatching {
+        val slug = ExcelSanitizer.safeFileSlug(dataset.groupName)
+        val outFile = File(exportsDir, "attendance_${slug}_$isoDate.xlsx")
+        outFile.outputStream().use { out ->
+            CustomOoxmlExporter.export(dataset, out)
+            out.flush()
+        }
+        FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            outFile
         )
     }
 

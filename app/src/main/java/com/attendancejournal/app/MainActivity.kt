@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.attendancejournal.app.bench.AdbBenchmarkHook
 import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.storage.JournalRepository
 import com.attendancejournal.app.ui.screens.AttendanceScreen
@@ -36,6 +37,8 @@ import com.attendancejournal.app.ui.state.AppScreen
 import com.attendancejournal.app.ui.state.JournalController
 import com.attendancejournal.app.ui.theme.AttendanceJournalTheme
 import com.attendancejournal.app.ui.theme.JournalColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,13 +48,58 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
 
+        val benchPresetExtra = intent?.getStringExtra("bench_preset")?.trim()?.takeIf { it.isNotEmpty() }
+        val benchAutoExit = intent?.getBooleanExtra("bench_auto_exit", false) == true
+
         setContent {
             val context = LocalContext.current
             val controller = remember {
                 JournalController(JournalRepository(context.applicationContext))
             }
+            var benchRunning by remember(benchPresetExtra) { mutableStateOf(benchPresetExtra != null) }
+
+            LaunchedEffect(benchPresetExtra) {
+                if (benchPresetExtra != null) {
+                    val metrics = withContext(Dispatchers.Default) {
+                        AdbBenchmarkHook.runFromAdb(context.applicationContext, benchPresetExtra)
+                    }
+                    benchRunning = false
+                    if (benchAutoExit) {
+                        finishAffinity()
+                    } else {
+                        val summary = metrics.joinToString("; ") { "${it.presetName}: ${it.warmAvgMs}ms" }
+                        Toast.makeText(context, "Бенчмарк завершён ($summary)", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+
             AttendanceJournalTheme(dynamicColor = controller.useDynamicColor) {
                 var pendingExportConfig by remember { mutableStateOf<JournalConfig?>(null) }
+
+                if (benchRunning) {
+                    Scaffold(containerColor = JournalColors.Background) { padding ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(padding)
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "AJ_BENCH",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = JournalColors.Accent
+                            )
+                            Text(
+                                text = "Выполняется замер CustomOoxmlExporter ($benchPresetExtra)...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = JournalColors.TextPrimary,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                    }
+                    return@AttendanceJournalTheme
+                }
 
                 val exportLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.CreateDocument("application/json")

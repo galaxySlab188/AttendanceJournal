@@ -4,6 +4,44 @@ import kotlinx.serialization.Serializable
 import java.time.DayOfWeek
 
 @Serializable
+data class JournalStats(
+    val v: Int = 1,
+    val n: Int = 0,
+    val last: String = "",
+    val s: Map<String, List<Int>> = emptyMap()
+) {
+    fun normalized(studentCount: Int? = null): JournalStats {
+        val safeVersion = if (v <= 0) 1 else v
+        val safeN = n.coerceAtLeast(0)
+        val cleanS = buildMap<String, List<Int>> {
+            s.forEach { (key, triple) ->
+                val idx = key.trim().toIntOrNull()
+                if (idx != null && idx >= 0 && (studentCount == null || idx < studentCount)) {
+                    val p = triple.getOrNull(0)?.coerceAtLeast(0) ?: 0
+                    val e = triple.getOrNull(1)?.coerceAtLeast(0) ?: 0
+                    val u = triple.getOrNull(2)?.coerceAtLeast(0) ?: 0
+                    put(idx.toString(), listOf(p, e, u))
+                }
+            }
+            if (studentCount != null && studentCount > 0) {
+                for (idx in 0 until studentCount) {
+                    val k = idx.toString()
+                    if (!containsKey(k)) {
+                        put(k, listOf(0, 0, 0))
+                    }
+                }
+            }
+        }
+        return JournalStats(
+            v = safeVersion,
+            n = safeN,
+            last = last.trim(),
+            s = cleanS
+        )
+    }
+}
+
+@Serializable
 data class JournalConfig(
     val groupName: String = "",
     val referenceMonday: String = "2026-09-07",
@@ -16,7 +54,8 @@ data class JournalConfig(
     val validUntil: String? = null,
     val subgroups: List<SubgroupConfig> = emptyList(),
     val schedule: List<WeekSchedule> = emptyList(),
-    val exportFormat: ExportFormatConfig = ExportFormatConfig()
+    val exportFormat: ExportFormatConfig = ExportFormatConfig(),
+    val stats: JournalStats? = null
 ) {
     fun normalized(): JournalConfig {
         val safeCycle = cycleLength.coerceIn(1, 12)
@@ -31,6 +70,7 @@ data class JournalConfig(
             }
             WeekSchedule(weekNumber = weekNum, days = normalizedDays)
         }
+        val totalStudents = subgroups.sumOf { it.students.size }
         return copy(
             cycleLength = safeCycle,
             referenceWeekNumber = safeRefWeek,
@@ -39,7 +79,8 @@ data class JournalConfig(
             reasons = reasons.map { it.trim() }.filter { it.isNotEmpty() },
             holidays = holidays.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             validUntil = validUntil?.trim()?.takeIf { it.isNotEmpty() },
-            schedule = normalizedSchedule
+            schedule = normalizedSchedule,
+            stats = stats?.normalized(totalStudents)
         )
     }
 
