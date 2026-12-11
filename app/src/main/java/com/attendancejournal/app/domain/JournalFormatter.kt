@@ -3,6 +3,7 @@ package com.attendancejournal.app.domain
 import com.attendancejournal.app.data.model.DailyAttendanceRecord
 import com.attendancejournal.app.data.model.ExportMode
 import com.attendancejournal.app.data.model.JournalConfig
+import com.attendancejournal.app.data.model.SubgroupMode
 import com.attendancejournal.app.data.model.toRussianName
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -17,7 +18,8 @@ object JournalFormatter {
         config: JournalConfig,
         date: LocalDate,
         record: DailyAttendanceRecord,
-        exportMode: ExportMode
+        exportMode: ExportMode,
+        filter: SubgroupMode = SubgroupMode.ALL
     ): String {
         val daySchedule = ScheduleCalculator.effectiveClassesForDay(config, date, record)
         val classCount = daySchedule.classes.size
@@ -46,6 +48,11 @@ object JournalFormatter {
         config.subgroups.forEachIndexed { subgroupIndex, subgroup ->
             val subgroupLines = mutableListOf<String>()
             subgroup.students.forEach { studentName ->
+                // Вторая подгруппа не попадает в сводку выбранной подгруппы:
+                // отсутствующих по чужой паре в отчёт не заносим.
+                if (!config.matchesFilter(subgroupIndex, studentName, filter)) {
+                    return@forEach
+                }
                 globalNum += 1
                 totalStudents += 1
 

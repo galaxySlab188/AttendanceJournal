@@ -3,6 +3,7 @@ package com.attendancejournal.app.domain
 import com.attendancejournal.app.data.model.DailyAttendanceRecord
 import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.model.StudentDayMark
+import com.attendancejournal.app.data.model.SubgroupMode
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -85,6 +86,12 @@ object ScheduleCalculator {
             }
             else -> scheduled
         }
+        // Режим подгрупп берётся из базового расписания по позиции пары; при
+        // добавленных вручную парах недостающие позиции трактуются как ALL.
+        val scheduledModes = config.classModesForDay(activeWeek, date.dayOfWeek.name)
+        val displayModes = List(displayClasses.size) { index ->
+            scheduledModes.getOrNull(index) ?: SubgroupMode.ALL
+        }
         return EffectiveDaySchedule(
             autoWeekNumber = autoWeek,
             activeWeekNumber = activeWeek,
@@ -92,7 +99,8 @@ object ScheduleCalculator {
             isHoliday = holiday,
             isCustomEdited = record.customClasses != null || record.classCountOverride != null,
             scheduledCount = scheduled.size,
-            classes = displayClasses
+            classes = displayClasses,
+            classModes = displayModes
         )
     }
 
@@ -244,5 +252,6 @@ data class EffectiveDaySchedule(
     val isHoliday: Boolean,
     val isCustomEdited: Boolean,
     val scheduledCount: Int,
-    val classes: List<String>
+    val classes: List<String>,
+    val classModes: List<SubgroupMode> = emptyList()
 )

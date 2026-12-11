@@ -56,12 +56,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.attendancejournal.app.data.model.SubgroupMode
 import com.attendancejournal.app.ui.theme.JournalColors
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DayClassesEditorSheet(
     classes: List<String>,
+    classModes: List<SubgroupMode>,
     uniquePresetClasses: List<String>,
     isCustomEdited: Boolean,
     isHoliday: Boolean,
@@ -69,6 +71,8 @@ fun DayClassesEditorSheet(
     onUpdateClass: (Int, String) -> Unit,
     onRemoveClass: (Int) -> Unit,
     onMoveClass: (Int, Int) -> Unit,
+    onSetClassMode: (Int, SubgroupMode) -> Unit,
+    onSelectClass: (Int) -> Unit,
     onResetToSchedule: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -193,9 +197,11 @@ fun DayClassesEditorSheet(
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clickable { onSelectClass(idx) }
                                     .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -257,6 +263,11 @@ fun DayClassesEditorSheet(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
+                            }
+                            ClassModeChips(
+                                current = classModes.getOrNull(idx) ?: SubgroupMode.ALL,
+                                onSelect = { mode -> onSetClassMode(idx, mode) }
+                            )
                             }
                         }
                     }
@@ -462,6 +473,37 @@ fun DayClassesEditorSheet(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun ClassModeChips(
+    current: SubgroupMode,
+    onSelect: (SubgroupMode) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 4.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = "Группы:", fontSize = 11.sp, color = JournalColors.TextSecondary)
+        listOf(
+            SubgroupMode.ALL to "Обе",
+            SubgroupMode.GROUP_A to "А",
+            SubgroupMode.GROUP_B to "Б"
+        ).forEach { (mode, label) ->
+            FilterChip(
+                selected = current == mode,
+                onClick = { onSelect(mode) },
+                label = { Text(label, fontSize = 11.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = JournalColors.AccentSoft,
+                    selectedLabelColor = JournalColors.Accent
+                )
+            )
         }
     }
 }

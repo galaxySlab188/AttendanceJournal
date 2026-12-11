@@ -3,6 +3,7 @@ package com.attendancejournal.app.domain
 import com.attendancejournal.app.data.model.DailyAttendanceRecord
 import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.model.JournalStats
+import com.attendancejournal.app.data.model.SubgroupMode
 import kotlin.math.roundToInt
 
 enum class StatsSortMode {
@@ -53,19 +54,33 @@ object StatsCalculator {
             norm.startsWith("ОСВ ") || norm.startsWith("БОЛ") || norm.startsWith("СПРАВ")
     }
 
-    fun buildSummary(config: JournalConfig, sortMode: StatsSortMode = StatsSortMode.LIST_ORDER): GroupStatsSummary {
-        val flatNames = config.subgroups.flatMap { it.students }
-        val stats = (config.stats ?: JournalStats()).normalized(flatNames.size)
+    private fun flatStudentPairs(config: JournalConfig): List<Pair<Int, String>> {
+        val flat = mutableListOf<Pair<Int, String>>()
+        config.subgroups.forEachIndexed { sgIdx, sg ->
+            sg.students.forEach { name -> flat += sgIdx to name }
+        }
+        return flat
+    }
 
-        val rows = flatNames.mapIndexed { idx, name ->
-            val triple = stats.s[idx.toString()] ?: listOf(0, 0, 0)
+    fun buildSummary(
+        config: JournalConfig,
+        sortMode: StatsSortMode = StatsSortMode.LIST_ORDER,
+        filter: SubgroupMode = SubgroupMode.ALL
+    ): GroupStatsSummary {
+        val flat = flatStudentPairs(config)
+        val stats = (config.stats ?: JournalStats()).normalized(flat.size)
+
+        val rows = flat.mapIndexed { globalIdx, (sgIdx, name) ->
+            val triple = stats.s[globalIdx.toString()] ?: listOf(0, 0, 0)
             StudentStatsRow(
-                index = idx,
+                index = globalIdx,
                 name = name,
                 present = triple.getOrElse(0) { 0 }.coerceAtLeast(0),
                 excused = triple.getOrElse(1) { 0 }.coerceAtLeast(0),
                 unexcused = triple.getOrElse(2) { 0 }.coerceAtLeast(0)
             )
+        }.filterIndexed { globalIdx, _ ->
+            config.matchesFilter(flat[globalIdx].first, flat[globalIdx].second, filter)
         }
 
         val sorted = when (sortMode) {
@@ -94,13 +109,10 @@ object StatsCalculator {
     fun applySessionToStats(
         config: JournalConfig,
         sessionDateIso: String,
-        record: DailyAttendanceRecord
+        record: DailyAttendanceRecord,
+        filter: SubgroupMode = SubgroupMode.ALL
     ): ApplyStatsResult {
-        val flatNames = buildList {
-            config.subgroups.forEachIndexed { sgIdx, sg ->
-                sg.students.forEach { st -> add(sgIdx to st) }
-            }
-        }
+        val flatNames = flatStudentPairs(config)
         val current = (config.stats ?: JournalStats()).normalized(flatNames.size)
         val cleanDate = sessionDateIso.trim()
         if (cleanDate.isEmpty()) {
@@ -131,6 +143,10 @@ object StatsCalculator {
 
         val updatedMap = current.s.toMutableMap()
         flatNames.forEachIndexed { idx, (sgIdx, studentName) ->
+            // Студентов чужой подгруппы в этой сессии не учитываем вовсе.
+            if (!config.matchesFilter(sgIdx, studentName, filter)) {
+                return@forEachIndexed
+            }
             val prev = updatedMap[idx.toString()] ?: listOf(0, 0, 0)
             var p = prev.getOrElse(0) { 0 }.coerceAtLeast(0)
             var e = prev.getOrElse(1) { 0 }.coerceAtLeast(0)

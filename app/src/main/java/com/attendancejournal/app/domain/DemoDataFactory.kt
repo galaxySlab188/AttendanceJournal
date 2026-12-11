@@ -2,6 +2,7 @@ package com.attendancejournal.app.domain
 
 import com.attendancejournal.app.data.model.ExportFormatConfig
 import com.attendancejournal.app.data.model.JournalConfig
+import com.attendancejournal.app.data.model.Subgroup
 import com.attendancejournal.app.data.model.SubgroupConfig
 import com.attendancejournal.app.data.model.WeekSchedule
 import java.time.DayOfWeek
@@ -86,6 +87,18 @@ object DemoDataFactory {
                         "SATURDAY" to listOf("9:40 Проектный практикум")
                     )
                 )
+            ),
+            studentSubgroups = mapOf(
+                "0:Абрамов Алексей" to Subgroup.GROUP_A,
+                "0:Белова Ксения" to Subgroup.GROUP_A,
+                "0:Воронов Дмитрий" to Subgroup.GROUP_A,
+                "0:Громова Елена" to Subgroup.GROUP_A,
+                "0:Давыдов Максим" to Subgroup.GROUP_A,
+                "1:Егоров Никита" to Subgroup.GROUP_B,
+                "1:Жукова Анна" to Subgroup.GROUP_B,
+                "1:Зайцев Илья" to Subgroup.GROUP_B,
+                "1:Ильина Татьяна" to Subgroup.GROUP_B,
+                "1:Козлов Сергей" to Subgroup.GROUP_B
             ),
             exportFormat = ExportFormatConfig()
         ).normalized()

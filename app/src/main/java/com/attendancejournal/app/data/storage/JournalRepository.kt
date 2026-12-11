@@ -9,6 +9,7 @@ import com.attendancejournal.app.BuildConfig
 import com.attendancejournal.app.data.model.DailyAttendanceRecord
 import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.model.JournalStats
+import com.attendancejournal.app.data.model.PersonalConfigOverlay
 import com.attendancejournal.app.domain.DemoDataFactory
 import com.attendancejournal.app.domain.excel.CustomOoxmlExporter
 import com.attendancejournal.app.domain.excel.ExcelReportDataset
@@ -66,11 +67,11 @@ class JournalRepository(private val context: Context) {
                 }
                 val parsed = ConfigStorageHelper.decodeConfig(raw).getOrThrow()
                 val persistedStats = loadPersonalStatsOverlay()
-                val merged = if (persistedStats != null) {
-                    parsed.copy(stats = persistedStats).normalized()
-                } else {
-                    parsed
-                }
+                val overlay = loadPersonalOverlay()
+                val merged = parsed
+                    .let { if (persistedStats != null) it.copy(stats = persistedStats) else it }
+                    .let { if (overlay != null) applyPersonalOverlay(it, overlay) else it }
+                    .normalized()
                 ConfigLoadOutcome.Loaded(config = merged, isFirstRun = false)
             }.getOrElse { err ->
                 ConfigLoadOutcome.PersonalPresetError(
@@ -90,6 +91,32 @@ class JournalRepository(private val context: Context) {
             val raw = personalStatsFile.readText(Charsets.UTF_8)
             ConfigStorageHelper.json.decodeFromString(JournalStats.serializer(), raw)
         }.getOrNull()
+    }
+
+    fun loadPersonalOverlay(): PersonalConfigOverlay? =
+        prefs.getString("personal_config_overlay", null)?.let { raw ->
+            runCatching {
+                ConfigStorageHelper.json.decodeFromString(PersonalConfigOverlay.serializer(), raw)
+            }.getOrNull()
+        }
+
+    fun savePersonalOverlay(overlay: PersonalConfigOverlay) {
+        val encoded = ConfigStorageHelper.json.encodeToString(PersonalConfigOverlay.serializer(), overlay)
+        prefs.edit { putString("personal_config_overlay", encoded) }
+    }
+
+    private fun applyPersonalOverlay(config: JournalConfig, overlay: PersonalConfigOverlay): JournalConfig {
+        if (overlay.studentSubgroups.isEmpty() && overlay.scheduleClassModes.isEmpty()) return config
+        val mergedSubgroups = if (overlay.studentSubgroups.isNotEmpty()) {
+            overlay.studentSubgroups
+        } else {
+            config.studentSubgroups
+        }
+        val mergedSchedule = config.schedule.map { week ->
+            val modes = overlay.scheduleClassModes[week.weekNumber.toString()]
+            if (modes != null) week.copy(classModes = modes) else week
+        }
+        return config.copy(studentSubgroups = mergedSubgroups, schedule = mergedSchedule)
     }
 
     fun persistStats(stats: JournalStats, currentConfig: JournalConfig): JournalConfig {

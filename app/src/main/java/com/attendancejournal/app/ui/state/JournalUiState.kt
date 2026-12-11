@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import com.attendancejournal.app.data.model.DailyAttendanceRecord
 import com.attendancejournal.app.data.model.ExportMode
 import com.attendancejournal.app.data.model.JournalConfig
+import com.attendancejournal.app.data.model.PersonalConfigOverlay
+import com.attendancejournal.app.data.model.Subgroup
+import com.attendancejournal.app.data.model.SubgroupMode
 import com.attendancejournal.app.data.storage.ConfigLoadOutcome
 import com.attendancejournal.app.data.storage.JournalRepository
 import com.attendancejournal.app.domain.ApplyStatsResult
@@ -70,6 +73,14 @@ class JournalController(private val repository: JournalRepository) {
     var exportMode by mutableStateOf(ExportMode.FULL)
         private set
 
+    /**
+     * Активный фильтр подгрупп на экране журнала. По умолчанию общий поток;
+     * при открытии дня и выборе пары автоматически подтягивает режим этой пары,
+     * но староста может переключить вручную.
+     */
+    var subgroupFilter by mutableStateOf(SubgroupMode.ALL)
+        private set
+
     var personalIncludeDate by mutableStateOf(
         if (isPersonal) {
             repository.loadPersonalIncludeDate() ?: config.exportFormat.includeDate
@@ -91,8 +102,15 @@ class JournalController(private val repository: JournalRepository) {
     )
         private set
 
+    init {
+        subgroupFilter = autoFilterForDay()
+    }
+
     val daySchedule: EffectiveDaySchedule
         get() = ScheduleCalculator.effectiveClassesForDay(config, selectedDate, record)
+
+    private fun autoFilterForDay(): SubgroupMode =
+        daySchedule.classModes.firstOrNull { it != SubgroupMode.ALL } ?: SubgroupMode.ALL
 
     fun dismissAttendanceWarning() {
         attendanceWarning = null
@@ -112,10 +130,43 @@ class JournalController(private val repository: JournalRepository) {
         val outcome = repository.loadAttendanceOutcome(date)
         record = outcome.record
         attendanceWarning = outcome.warningMessage
+        subgroupFilter = autoFilterForDay()
     }
 
     fun stepDate(days: Long) {
         selectDate(selectedDate.plusDays(days))
+    }
+
+    fun applySubgroupFilter(mode: SubgroupMode) {
+        subgroupFilter = mode
+    }
+
+    /** Выбор пары в расписании подтягивает её режим подгрупп в переключатель. */
+    fun selectClassFilter(classIndex: Int) {
+        val modes = daySchedule.classModes
+        if (classIndex in modes.indices) {
+            subgroupFilter = modes[classIndex]
+        }
+    }
+
+    fun setSelectedDayClassMode(classIndex: Int, mode: SubgroupMode) {
+        val activeWeek = daySchedule.activeWeekNumber
+        val dayKey = selectedDate.dayOfWeek.name
+        persistConfigChange(config.withClassMode(activeWeek, dayKey, classIndex, mode))
+        subgroupFilter = mode
+    }
+
+    fun setStudentSubgroup(subgroupIndex: Int, studentName: String, subgroup: Subgroup) {
+        persistConfigChange(config.withStudentSubgroup(subgroupIndex, studentName, subgroup))
+    }
+
+    fun cycleStudentSubgroup(subgroupIndex: Int, studentName: String) {
+        val next = when (config.subgroupOf(subgroupIndex, studentName)) {
+            Subgroup.NONE -> Subgroup.GROUP_A
+            Subgroup.GROUP_A -> Subgroup.GROUP_B
+            Subgroup.GROUP_B -> Subgroup.NONE
+        }
+        setStudentSubgroup(subgroupIndex, studentName, next)
     }
 
     fun setWeekOverride(weekNumber: Int?) {
@@ -281,7 +332,8 @@ class JournalController(private val repository: JournalRepository) {
             config = effectiveConfig,
             date = selectedDate,
             record = record,
-            exportMode = exportMode
+            exportMode = exportMode,
+            filter = subgroupFilter
         )
     }
 
@@ -325,11 +377,31 @@ class JournalController(private val repository: JournalRepository) {
         }
     }
 
+    private fun persistConfigChange(updated: JournalConfig) {
+        val normalized = updated.normalized()
+        config = normalized
+        if (isPersonal) {
+            repository.savePersonalOverlay(
+                PersonalConfigOverlay(
+                    studentSubgroups = normalized.studentSubgroups,
+                    scheduleClassModes = normalized.schedule.associate { it.weekNumber.toString() to it.classModes }
+                )
+            )
+        } else {
+            repository.saveConfig(normalized)
+        }
+    }
+
     fun exportConfig(uri: Uri, targetConfig: JournalConfig): Result<Unit> =
         repository.exportConfigToUri(uri, targetConfig)
 
     fun buildExcelDataset(): ExcelReportDataset =
-        ExcelReportBuilder.fromDayRecord(config = config, date = selectedDate, record = record)
+        ExcelReportBuilder.fromDayRecord(
+            config = config,
+            date = selectedDate,
+            record = record,
+            filter = subgroupFilter
+        )
 
     fun suggestExcelFileName(): String {
         val slug = ExcelSanitizer.safeFileSlug(config.groupName)
@@ -346,7 +418,8 @@ class JournalController(private val repository: JournalRepository) {
         val res = StatsCalculator.applySessionToStats(
             config = config,
             sessionDateIso = selectedDate.toString(),
-            record = record
+            record = record,
+            filter = subgroupFilter
         )
         if (res.applied) {
             config = repository.persistStats(res.stats, config)

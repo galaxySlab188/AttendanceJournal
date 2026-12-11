@@ -3,6 +3,7 @@ package com.attendancejournal.app.domain.excel
 import com.attendancejournal.app.data.model.DailyAttendanceRecord
 import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.model.JournalStats
+import com.attendancejournal.app.data.model.SubgroupMode
 import com.attendancejournal.app.domain.ScheduleCalculator
 import com.attendancejournal.app.domain.StatsCalculator
 import java.io.BufferedOutputStream
@@ -96,14 +97,18 @@ object ExcelReportBuilder {
         config: JournalConfig,
         date: LocalDate,
         record: DailyAttendanceRecord,
-        generatedDate: LocalDate = LocalDate.now()
+        generatedDate: LocalDate = LocalDate.now(),
+        filter: SubgroupMode = SubgroupMode.ALL
     ): ExcelReportDataset {
         val daySchedule = ScheduleCalculator.effectiveClassesForDay(config, date, record)
         val classCount = daySchedule.classes.size
 
         val flatNames = mutableListOf<Pair<Int, String>>()
         config.subgroups.forEachIndexed { sgIdx, sg ->
-            sg.students.forEach { st -> flatNames += sgIdx to st }
+            sg.students.forEach { st ->
+                // Вторая подгруппа не попадает в ведомость выбранной подгруппы.
+                if (config.matchesFilter(sgIdx, st, filter)) flatNames += sgIdx to st
+            }
         }
 
         val rows = flatNames.mapIndexed { idx, (sgIdx, studentName) ->

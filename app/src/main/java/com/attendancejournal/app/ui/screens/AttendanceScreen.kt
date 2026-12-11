@@ -93,6 +93,8 @@ import androidx.compose.ui.unit.sp
 import com.attendancejournal.app.data.model.ExportMode
 import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.model.StudentDayMark
+import com.attendancejournal.app.data.model.Subgroup
+import com.attendancejournal.app.data.model.SubgroupMode
 import com.attendancejournal.app.data.model.toRussianShortName
 import com.attendancejournal.app.domain.ScheduleCalculator
 import com.attendancejournal.app.ui.components.AttendanceStatsSheet
@@ -120,6 +122,7 @@ fun AttendanceScreen(controller: JournalController) {
     val record = controller.record
     val daySchedule = controller.daySchedule
     val exportMode = controller.exportMode
+    val subgroupFilter = controller.subgroupFilter
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -194,10 +197,18 @@ fun AttendanceScreen(controller: JournalController) {
         }
     }
 
-    val totalStudents = flatSubgroups.sumOf { it.third.size }
+    val visibleSubgroups = remember(flatSubgroups, config, subgroupFilter) {
+        flatSubgroups.mapNotNull { (sgIndex, sgName, students) ->
+            val filtered = students.filter { st ->
+                config.matchesFilter(st.subgroupIndex, st.studentName, subgroupFilter)
+            }
+            if (filtered.isEmpty()) null else Triple(sgIndex, sgName, filtered)
+        }
+    }
+    val totalStudents = visibleSubgroups.sumOf { it.third.size }
     val classCount = daySchedule.classes.size
-    val presentCount = remember(flatSubgroups, record, classCount) {
-        flatSubgroups.sumOf { (_, _, students) ->
+    val presentCount = remember(visibleSubgroups, record, classCount) {
+        visibleSubgroups.sumOf { (_, _, students) ->
             students.count { st ->
                 val mark = ScheduleCalculator.resolveStudentMark(
                     record = record,
@@ -554,6 +565,13 @@ fun AttendanceScreen(controller: JournalController) {
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            item(key = "subgroup_filter") {
+                                SubgroupFilterSwitch(
+                                    selected = subgroupFilter,
+                                    onSelect = { controller.applySubgroupFilter(it) }
+                                )
+                            }
+
                             item(key = "classes_card") {
                                 ClassesSummaryCard(
                                     classes = daySchedule.classes,
@@ -578,7 +596,7 @@ fun AttendanceScreen(controller: JournalController) {
                                     EmptyStudentsCard()
                                 }
                             } else {
-                                flatSubgroups.forEach { (sgIndex, sgName, students) ->
+                                visibleSubgroups.forEach { (sgIndex, sgName, students) ->
                                     if (sgName.isNotBlank() && students.isNotEmpty()) {
                                         item(key = "sg_header_$sgIndex") {
                                             Text(
@@ -615,6 +633,13 @@ fun AttendanceScreen(controller: JournalController) {
                                                             mark = mark,
                                                             classCount = classCount,
                                                             config = config,
+                                                            subgroup = config.subgroupOf(student.subgroupIndex, student.studentName),
+                                                            onCycleSubgroup = {
+                                                                controller.cycleStudentSubgroup(
+                                                                    student.subgroupIndex,
+                                                                    student.studentName
+                                                                )
+                                                            },
                                                             onToggleWholeDay = {
                                                                 controller.toggleStudentWholeDay(
                                                                     student.subgroupIndex,
@@ -658,6 +683,13 @@ fun AttendanceScreen(controller: JournalController) {
                                                 mark = mark,
                                                 classCount = classCount,
                                                 config = config,
+                                                subgroup = config.subgroupOf(student.subgroupIndex, student.studentName),
+                                                onCycleSubgroup = {
+                                                    controller.cycleStudentSubgroup(
+                                                        student.subgroupIndex,
+                                                        student.studentName
+                                                    )
+                                                },
                                                 onToggleWholeDay = {
                                                     controller.toggleStudentWholeDay(
                                                         student.subgroupIndex,
@@ -703,6 +735,7 @@ fun AttendanceScreen(controller: JournalController) {
     if (showClassesEditor) {
         DayClassesEditorSheet(
             classes = daySchedule.classes,
+            classModes = daySchedule.classModes,
             uniquePresetClasses = uniquePresetClasses,
             isCustomEdited = daySchedule.isCustomEdited,
             isHoliday = daySchedule.isHoliday,
@@ -710,6 +743,8 @@ fun AttendanceScreen(controller: JournalController) {
             onUpdateClass = { idx, value -> controller.updateDayClass(idx, value) },
             onRemoveClass = { controller.removeDayClass(it) },
             onMoveClass = { idx, dir -> controller.moveDayClass(idx, dir) },
+            onSetClassMode = { idx, mode -> controller.setSelectedDayClassMode(idx, mode) },
+            onSelectClass = { idx -> controller.selectClassFilter(idx) },
             onResetToSchedule = { controller.resetDayClassesToSchedule() },
             onDismiss = { showClassesEditor = false }
         )
@@ -1058,6 +1093,55 @@ private fun ExportControlsBlock(
 }
 
 @Composable
+private fun SubgroupFilterSwitch(
+    selected: SubgroupMode,
+    onSelect: (SubgroupMode) -> Unit
+) {
+    val segments = listOf(
+        SubgroupMode.ALL to "ОБЕ ГРУППЫ",
+        SubgroupMode.GROUP_A to "ГРУППА А",
+        SubgroupMode.GROUP_B to "ГРУППА Б"
+    )
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = JournalColors.Surface,
+        border = BorderStroke(1.dp, JournalColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            segments.forEach { (mode, label) ->
+                val active = mode == selected
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (active) JournalColors.AccentSoft else JournalColors.SurfaceElevated,
+                    border = BorderStroke(1.dp, if (active) JournalColors.Accent else JournalColors.Border),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelect(mode) }
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (active) JournalColors.Accent else JournalColors.TextSecondary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 9.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyStudentsCard() {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -1090,6 +1174,8 @@ private fun StudentAttendanceCard(
     mark: StudentDayMark,
     classCount: Int,
     config: JournalConfig,
+    subgroup: Subgroup,
+    onCycleSubgroup: () -> Unit,
     onToggleWholeDay: () -> Unit,
     onToggleClass: (Int) -> Unit,
     onCycleReason: () -> Unit
@@ -1185,6 +1271,32 @@ private fun StudentAttendanceCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (subgroup == Subgroup.NONE) JournalColors.SurfaceElevated else JournalColors.AccentSoft,
+                border = BorderStroke(
+                    1.dp,
+                    if (subgroup == Subgroup.NONE) JournalColors.Border else JournalColors.Accent
+                ),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onCycleSubgroup)
+            ) {
+                Text(
+                    text = when (subgroup) {
+                        Subgroup.NONE -> "—"
+                        Subgroup.GROUP_A -> "А"
+                        Subgroup.GROUP_B -> "Б"
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (subgroup == Subgroup.NONE) JournalColors.TextSecondary else JournalColors.Accent,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                )
             }
         }
     }

@@ -3,6 +3,21 @@ package com.attendancejournal.app.data.model
 import kotlinx.serialization.Serializable
 import java.time.DayOfWeek
 
+/**
+ * Принадлежность студента к подгруппе.
+ * NONE — общий поток (не распределён). Значение по умолчанию обеспечивает
+ * совместимость с файлами конфигурации версии 1.1.0, где деления не было.
+ */
+@Serializable
+enum class Subgroup { NONE, GROUP_A, GROUP_B }
+
+/**
+ * Режим подгрупп для отдельной пары в расписании и для фильтра на экране журнала.
+ * ALL — общий поток (обе подгруппы), значение по умолчанию.
+ */
+@Serializable
+enum class SubgroupMode { ALL, GROUP_A, GROUP_B }
+
 @Serializable
 data class JournalStats(
     val v: Int = 1,
@@ -55,6 +70,12 @@ data class JournalConfig(
     val subgroups: List<SubgroupConfig> = emptyList(),
     val schedule: List<WeekSchedule> = emptyList(),
     val exportFormat: ExportFormatConfig = ExportFormatConfig(),
+    /**
+     * Принадлежность студента к подгруппе: ключ — «индексПодгруппы:ФИО».
+     * Пустая карта (значение по умолчанию) означает общий поток и сохраняет
+     * полную обратную совместимость с конфигурациями версии 1.1.0.
+     */
+    val studentSubgroups: Map<String, Subgroup> = emptyMap(),
     val stats: JournalStats? = null
 ) {
     fun normalized(): JournalConfig {
@@ -65,12 +86,21 @@ data class JournalConfig(
         val existingByWeek = schedule.associateBy { it.weekNumber }
         val normalizedSchedule = (1..safeCycle).map { weekNum ->
             val existingDays = existingByWeek[weekNum]?.days.orEmpty()
+            val existingModes = existingByWeek[weekNum]?.classModes.orEmpty()
             val normalizedDays = WORK_DAYS.associate { day ->
                 day.name to (existingDays[day.name].orEmpty())
             }
-            WeekSchedule(weekNumber = weekNum, days = normalizedDays)
+            val normalizedModes = WORK_DAYS.associate { day ->
+                val classCount = normalizedDays[day.name].orEmpty().size
+                val aligned = List(classCount) { i -> existingModes[day.name]?.getOrNull(i) ?: SubgroupMode.ALL }
+                day.name to aligned
+            }.filterValues { modes -> modes.any { it != SubgroupMode.ALL } }
+            WeekSchedule(weekNumber = weekNum, days = normalizedDays, classModes = normalizedModes)
         }
         val totalStudents = subgroups.sumOf { it.students.size }
+        val normalizedSubgroups = studentSubgroups
+            .filterKeys { it.isNotBlank() }
+            .mapKeys { (k, _) -> k.trim() }
         return copy(
             cycleLength = safeCycle,
             referenceWeekNumber = safeRefWeek,
@@ -80,8 +110,52 @@ data class JournalConfig(
             holidays = holidays.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             validUntil = validUntil?.trim()?.takeIf { it.isNotEmpty() },
             schedule = normalizedSchedule,
+            studentSubgroups = normalizedSubgroups,
             stats = stats?.normalized(totalStudents)
         )
+    }
+
+    /** Ключ студента в общем потоке отметок: индекс подгруппы + ФИО. */
+    fun studentKey(subgroupIndex: Int, studentName: String): String = "$subgroupIndex:$studentName"
+
+    fun subgroupOf(subgroupIndex: Int, studentName: String): Subgroup =
+        studentSubgroups[studentKey(subgroupIndex, studentName)] ?: Subgroup.NONE
+
+    /** Показывать ли студента при выбранном фильтре: своя подгруппа или общий поток. */
+    fun matchesFilter(subgroupIndex: Int, studentName: String, filter: SubgroupMode): Boolean {
+        if (filter == SubgroupMode.ALL) return true
+        val sg = subgroupOf(subgroupIndex, studentName)
+        return sg == Subgroup.NONE || sg.name == filter.name
+    }
+
+    fun classModesForDay(weekNumber: Int, dayKey: String): List<SubgroupMode> =
+        schedule.firstOrNull { it.weekNumber == weekNumber }?.classModes?.get(dayKey).orEmpty()
+
+    fun classModeAt(weekNumber: Int, dayKey: String, classIndex: Int): SubgroupMode =
+        classModesForDay(weekNumber, dayKey).getOrNull(classIndex) ?: SubgroupMode.ALL
+
+    /** Копия с обновлённым режимом подгрупп у конкретной пары в базовом расписании. */
+    fun withClassMode(weekNumber: Int, dayKey: String, classIndex: Int, mode: SubgroupMode): JournalConfig {
+        val week = schedule.firstOrNull { it.weekNumber == weekNumber } ?: return this
+        val classCount = week.days[dayKey].orEmpty().size
+        if (classIndex !in 0 until classCount) return this
+        val current = List(classCount) { i -> week.classModes[dayKey]?.getOrNull(i) ?: SubgroupMode.ALL }
+        val updated = current.toMutableList().apply { this[classIndex] = mode }
+        val newModes = week.classModes.toMutableMap().apply { this[dayKey] = updated }
+        val newWeek = week.copy(classModes = newModes)
+        val newSchedule = schedule.toMutableList().apply {
+            val idx = indexOfFirst { it.weekNumber == weekNumber }
+            if (idx >= 0) this[idx] = newWeek
+        }
+        return copy(schedule = newSchedule)
+    }
+
+    /** Копия с назначенной подгруппой студенту. NONE убирает привязку. */
+    fun withStudentSubgroup(subgroupIndex: Int, studentName: String, subgroup: Subgroup): JournalConfig {
+        val key = studentKey(subgroupIndex, studentName)
+        val updated = studentSubgroups.toMutableMap()
+        if (subgroup == Subgroup.NONE) updated.remove(key) else updated[key] = subgroup
+        return copy(studentSubgroups = updated)
     }
 
     companion object {
@@ -105,7 +179,12 @@ data class SubgroupConfig(
 @Serializable
 data class WeekSchedule(
     val weekNumber: Int = 1,
-    val days: Map<String, List<String>> = emptyMap()
+    val days: Map<String, List<String>> = emptyMap(),
+    /**
+     * Режим подгрупп для каждой пары дня: ключ — день недели (MONDAY…),
+     * значение — список строго по числу пар дня. Пустая карта = все пары общие (ALL).
+     */
+    val classModes: Map<String, List<SubgroupMode>> = emptyMap()
 )
 
 @Serializable
@@ -132,6 +211,17 @@ data class DailyAttendanceRecord(
     val classCountOverride: Int? = null,
     val customClasses: List<String>? = null,
     val studentMarks: Map<String, StudentDayMark> = emptyMap()
+)
+
+/**
+ * Локальный оверлей для сборки personal: изменения подгрупп и режимов пар,
+ * сделанные пользователем поверх встроенного preset.json. Хранится отдельно,
+ * поэтому обновление приложения не сбрасывает пользовательские правки.
+ */
+@Serializable
+data class PersonalConfigOverlay(
+    val studentSubgroups: Map<String, Subgroup> = emptyMap(),
+    val scheduleClassModes: Map<String, Map<String, List<SubgroupMode>>> = emptyMap()
 )
 
 enum class ExportMode {
