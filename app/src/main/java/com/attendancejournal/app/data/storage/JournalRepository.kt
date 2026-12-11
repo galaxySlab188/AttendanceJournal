@@ -10,12 +10,19 @@ import com.attendancejournal.app.data.model.DailyAttendanceRecord
 import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.model.JournalStats
 import com.attendancejournal.app.data.model.PersonalConfigOverlay
+import com.attendancejournal.app.data.model.SubgroupMode
+import com.attendancejournal.app.domain.AutoCommitPlanner
 import com.attendancejournal.app.domain.DemoDataFactory
+import com.attendancejournal.app.domain.StatsCalculator
 import com.attendancejournal.app.domain.excel.CustomOoxmlExporter
+import com.attendancejournal.app.domain.excel.CustomOoxmlImporter
 import com.attendancejournal.app.domain.excel.ExcelReportDataset
 import com.attendancejournal.app.domain.excel.ExcelSanitizer
+import com.attendancejournal.app.domain.excel.ImportedXlsx
+import com.attendancejournal.app.work.AutoCommitScheduler
 import java.io.File
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 class JournalRepository(private val context: Context) {
 
@@ -232,5 +239,85 @@ class JournalRepository(private val context: Context) {
         val file = safeAttendanceFile(record.date)
         val encoded = ConfigStorageHelper.json.encodeToString(DailyAttendanceRecord.serializer(), record)
         ConfigStorageHelper.writeTextAtomically(file, encoded)
+    }
+
+    fun loadAllAttendance(): List<DailyAttendanceRecord> {
+        val files = attendanceDir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return emptyList()
+        return files.mapNotNull { f ->
+            runCatching {
+                ConfigStorageHelper.json.decodeFromString(
+                    DailyAttendanceRecord.serializer(),
+                    f.readText(Charsets.UTF_8)
+                )
+            }.getOrNull()
+        }.sortedBy { it.date }
+    }
+
+    fun exportMultiDayToUri(
+        uri: Uri,
+        config: JournalConfig,
+        records: List<DailyAttendanceRecord>,
+        filter: SubgroupMode
+    ): Result<Unit> = runCatching {
+        context.contentResolver.openOutputStream(uri, "w")?.use { out ->
+            CustomOoxmlExporter.exportMultiDay(config, records, filter, out)
+            out.flush()
+        } ?: error("Не удалось открыть файл для записи")
+    }
+
+    fun parseXlsxFromUri(uri: Uri): Result<ImportedXlsx> = runCatching {
+        checkUriSizeWithinLimit(uri)
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: error("Не удалось прочитать файл")
+        stream.use { CustomOoxmlImporter.parse(it) }
+    }
+
+    fun isAutoCommitEnabled(): Boolean = prefs.getBoolean("auto_commit_enabled", true)
+
+    fun setAutoCommitEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean("auto_commit_enabled", enabled) }
+    }
+
+    fun lastAutoCommitAt(): String? = prefs.getString("last_auto_commit", null)
+
+    private fun setLastAutoCommitAt(value: String) {
+        prefs.edit { putString("last_auto_commit", value) }
+    }
+
+    fun scheduleAutoCommit() = AutoCommitScheduler.schedule(context)
+
+    fun cancelAutoCommit() = AutoCommitScheduler.cancel(context)
+
+    /**
+     * Догоняющий зачёт: фиксирует все незачтённые прошедшие дни и сегодняшний
+     * после 23:00. Идемпотентность обеспечивает реестр committed в статистике.
+     */
+    fun runAutoCommitCatchUp(now: LocalDateTime = LocalDateTime.now()): List<String> {
+        if (!isAutoCommitEnabled()) return emptyList()
+        val cfg = when (val outcome = loadConfigOutcome()) {
+            is ConfigLoadOutcome.Loaded -> outcome.config
+            else -> return emptyList()
+        }
+        val records = loadAllAttendance()
+        if (records.isEmpty()) return emptyList()
+        val dates = AutoCommitPlanner.datesToCommit(
+            records = records,
+            committed = cfg.stats?.committed.orEmpty(),
+            today = now.toLocalDate(),
+            now = now.toLocalTime()
+        )
+        if (dates.isEmpty()) return emptyList()
+        var updated = cfg
+        val applied = ArrayList<String>()
+        for (d in dates) {
+            val rec = records.firstOrNull { it.date == d } ?: continue
+            val res = StatsCalculator.applySessionToStats(updated, d, rec, SubgroupMode.ALL)
+            if (res.applied) {
+                updated = persistStats(res.stats, updated)
+                applied += d
+            }
+        }
+        if (applied.isNotEmpty()) setLastAutoCommitAt(now.withNano(0).toString())
+        return applied
     }
 }

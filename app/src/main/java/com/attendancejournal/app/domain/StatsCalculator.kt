@@ -118,8 +118,9 @@ object StatsCalculator {
         if (cleanDate.isEmpty()) {
             return ApplyStatsResult(current, applied = false, message = "Не указана дата сессии.")
         }
-        // WHY: Поле last гарантирует идемпотентность — повторный вызов за ту же дату/сессию не удваивает счётчики.
-        if (current.last == cleanDate) {
+        // WHY: Реестр committed гарантирует идемпотентность автозачёта: повторный
+        // запуск за ту же дату не дублирует часы и пропуски (в т.ч. для догоняющих дней).
+        if (current.committed.contains(cleanDate) || current.last == cleanDate) {
             return ApplyStatsResult(
                 stats = current,
                 applied = false,
@@ -170,7 +171,8 @@ object StatsCalculator {
             v = 1,
             n = current.n + classCount,
             last = cleanDate,
-            s = updatedMap
+            s = updatedMap,
+            committed = (current.committed + cleanDate).distinct()
         ).normalized(flatNames.size)
 
         return ApplyStatsResult(

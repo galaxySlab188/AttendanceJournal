@@ -1,3 +1,11 @@
+# AndroidX Startup / WorkManager: инициализаторы создаются рефлексией в InitializationProvider.
+# Без этих правил R8 удаляет конструктор без аргументов, и приложение падает на старте.
+-keep class androidx.startup.** { *; }
+-keep class * implements androidx.startup.Initializer { *; }
+-keepclassmembers class * implements androidx.startup.Initializer {
+    <init>();
+}
+
 # Kotlinx Serialization rules
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.SerializationKt

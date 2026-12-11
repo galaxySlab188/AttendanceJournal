@@ -21,6 +21,7 @@ import com.attendancejournal.app.domain.StatsCalculator
 import com.attendancejournal.app.domain.excel.ExcelReportBuilder
 import com.attendancejournal.app.domain.excel.ExcelReportDataset
 import com.attendancejournal.app.domain.excel.ExcelSanitizer
+import com.attendancejournal.app.domain.excel.ImportedXlsx
 import java.time.LocalDate
 
 enum class AppScreen {
@@ -93,6 +94,12 @@ class JournalController(private val repository: JournalRepository) {
     var useDynamicColor by mutableStateOf(repository.loadUseDynamicColor())
         private set
 
+    var autoCommitEnabled by mutableStateOf(repository.isAutoCommitEnabled())
+        private set
+
+    var lastAutoCommitAt by mutableStateOf(repository.lastAutoCommitAt())
+        private set
+
     var currentScreen by mutableStateOf(
         if (!isPersonal && initialOutcome is ConfigLoadOutcome.Loaded && initialOutcome.isFirstRun) {
             AppScreen.ONBOARDING
@@ -104,6 +111,17 @@ class JournalController(private val repository: JournalRepository) {
 
     init {
         subgroupFilter = autoFilterForDay()
+        // Догоняющий зачёт при каждом запуске: фиксируем незачтённые прошедшие дни
+        // и сегодняшний после 23:00. Ошибки не должны блокировать старт приложения.
+        runCatching {
+            if (autoCommitEnabled) repository.scheduleAutoCommit()
+            val applied = repository.runAutoCommitCatchUp()
+            if (applied.isNotEmpty()) {
+                val outcome = repository.loadConfigOutcome()
+                if (outcome is ConfigLoadOutcome.Loaded) config = outcome.config
+            }
+            lastAutoCommitAt = repository.lastAutoCommitAt()
+        }
     }
 
     val daySchedule: EffectiveDaySchedule
@@ -430,6 +448,63 @@ class JournalController(private val repository: JournalRepository) {
     fun resetCumulativeStats() {
         val clean = StatsCalculator.resetStats(config)
         config = repository.persistStats(clean, config)
+    }
+
+    fun setAutoCommitEnabledValue(enabled: Boolean) {
+        autoCommitEnabled = enabled
+        repository.setAutoCommitEnabled(enabled)
+        if (enabled) repository.scheduleAutoCommit() else repository.cancelAutoCommit()
+    }
+
+    fun refreshAutoCommitIndicator() {
+        lastAutoCommitAt = repository.lastAutoCommitAt()
+    }
+
+    fun multiDayExportFileName(): String {
+        val slug = ExcelSanitizer.safeFileSlug(config.groupName)
+        return "attendance_all_${slug}_${selectedDate}.xlsx"
+    }
+
+    fun exportMultiDay(uri: Uri): Result<Unit> =
+        repository.exportMultiDayToUri(uri, config, repository.loadAllAttendance(), subgroupFilter)
+
+    fun previewXlsxImport(uri: Uri): Result<ImportedXlsx> = repository.parseXlsxFromUri(uri)
+
+    /**
+     * Применяет импортированные дни. merge=true — дополнить/объединить с текущим,
+     * false — перезаписать совпадающие дни. После применения пересчитывает статистику.
+     */
+    fun applyXlsxImport(imported: ImportedXlsx, merge: Boolean): Result<Int> = runCatching {
+        var count = 0
+        imported.records.forEach { rec ->
+            val existing = repository.loadAttendanceOutcome(
+                ScheduleCalculator.parseDateOrDefault(rec.date)
+            ).record
+            val target = if (merge && existing.studentMarks.isNotEmpty()) {
+                val merged = existing.studentMarks.toMutableMap()
+                rec.studentMarks.forEach { (k, v) -> merged[k] = v }
+                rec.copy(studentMarks = merged)
+            } else {
+                rec
+            }
+            repository.saveAttendance(target)
+            count++
+        }
+        selectDate(selectedDate)
+        recalculateStats()
+        count
+    }
+
+    /** Полный пересчёт накопительной статистики по всем сохранённым дням. */
+    fun recalculateStats() {
+        val empty = StatsCalculator.resetStats(config)
+        var working = config.copy(stats = empty)
+        repository.loadAllAttendance().forEach { rec ->
+            val res = StatsCalculator.applySessionToStats(working, rec.date, rec, SubgroupMode.ALL)
+            if (res.applied) working = working.copy(stats = res.stats)
+        }
+        config = repository.persistStats(working.stats ?: empty, working)
+        lastAutoCommitAt = repository.lastAutoCommitAt()
     }
 
     fun importConfig(uri: Uri): Result<JournalConfig> =

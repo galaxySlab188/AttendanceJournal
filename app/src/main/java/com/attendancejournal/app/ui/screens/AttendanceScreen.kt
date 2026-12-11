@@ -97,6 +97,7 @@ import com.attendancejournal.app.data.model.Subgroup
 import com.attendancejournal.app.data.model.SubgroupMode
 import com.attendancejournal.app.data.model.toRussianShortName
 import com.attendancejournal.app.domain.ScheduleCalculator
+import com.attendancejournal.app.domain.excel.ImportedXlsx
 import com.attendancejournal.app.ui.components.AttendanceStatsSheet
 import com.attendancejournal.app.ui.components.DayClassesEditorSheet
 import com.attendancejournal.app.ui.state.JournalController
@@ -135,6 +136,30 @@ fun AttendanceScreen(controller: JournalController) {
     var showClassesEditor by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
     var showExcelDialog by remember { mutableStateOf(false) }
+
+    var pendingImport by remember { mutableStateOf<ImportedXlsx?>(null) }
+
+    val xlsxExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+    ) { uri ->
+        if (uri != null) {
+            controller.exportMultiDay(uri)
+                .onSuccess { scope.launch { snackbarHostState.showSnackbar("Сводка за период сохранена") } }
+                .onFailure { err -> scope.launch { snackbarHostState.showSnackbar("Ошибка экспорта: ${err.message}") } }
+        }
+    }
+
+    val xlsxImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            controller.previewXlsxImport(uri)
+                .onSuccess { pendingImport = it }
+                .onFailure { err -> scope.launch { snackbarHostState.showSnackbar("Ошибка импорта .xlsx: ${err.message}") } }
+        }
+    }
 
     val excelSaveLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(
@@ -591,6 +616,31 @@ fun AttendanceScreen(controller: JournalController) {
                                 )
                             }
 
+                            item(key = "data_transfer") {
+                                DataTransferBlock(
+                                    onExportMultiDay = {
+                                        xlsxExportLauncher.launch(controller.multiDayExportFileName())
+                                    },
+                                    onImportXlsx = {
+                                        xlsxImportLauncher.launch(
+                                            arrayOf(
+                                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                "application/vnd.ms-excel",
+                                                "*/*"
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+
+                            item(key = "auto_commit") {
+                                AutoCommitBlock(
+                                    enabled = controller.autoCommitEnabled,
+                                    lastAt = controller.lastAutoCommitAt,
+                                    onToggle = { controller.setAutoCommitEnabledValue(it) }
+                                )
+                            }
+
                             if (totalStudents == 0) {
                                 item(key = "empty_students") {
                                     EmptyStudentsCard()
@@ -833,6 +883,65 @@ fun AttendanceScreen(controller: JournalController) {
                     }
                 ) {
                     Text("Поделиться", color = JournalColors.TextPrimary)
+                }
+            }
+        )
+    }
+
+    val importPreview = pendingImport
+    if (importPreview != null) {
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            containerColor = JournalColors.Surface,
+            title = {
+                Text(
+                    text = "Импорт из .xlsx",
+                    color = JournalColors.TextPrimary,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = {
+                Text(
+                    text = buildString {
+                        append("Найдено дней: ").append(importPreview.dates.size)
+                        append("\nСтудентов в файле: ").append(importPreview.studentCount)
+                        if (importPreview.dates.isNotEmpty()) {
+                            append("\nПериод: ").append(importPreview.dates.first())
+                                .append(" — ").append(importPreview.dates.last())
+                        }
+                        append("\n\n«Дополнить» объединит отметки с текущим журналом.")
+                        append("\n«Перезаписать» заменит совпадающие дни.")
+                        append("\n\nСтатистика пересчитается автоматически.")
+                    },
+                    color = JournalColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val imp = importPreview
+                    pendingImport = null
+                    controller.applyXlsxImport(imp, merge = true)
+                        .onSuccess { n -> scope.launch { snackbarHostState.showSnackbar("Импортировано дней: $n") } }
+                        .onFailure { err -> scope.launch { snackbarHostState.showSnackbar("Ошибка импорта: ${err.message}") } }
+                }) {
+                    Text("Дополнить", color = JournalColors.Accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        val imp = importPreview
+                        pendingImport = null
+                        controller.applyXlsxImport(imp, merge = false)
+                            .onSuccess { n -> scope.launch { snackbarHostState.showSnackbar("Перезаписано дней: $n") } }
+                            .onFailure { err -> scope.launch { snackbarHostState.showSnackbar("Ошибка импорта: ${err.message}") } }
+                    }) {
+                        Text("Перезаписать", color = JournalColors.TextPrimary)
+                    }
+                    TextButton(onClick = { pendingImport = null }) {
+                        Text("Отмена", color = JournalColors.TextSecondary)
+                    }
                 }
             }
         )
@@ -1088,6 +1197,109 @@ private fun ExportControlsBlock(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DataTransferBlock(
+    onExportMultiDay: () -> Unit,
+    onImportXlsx: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = JournalColors.Surface,
+        border = BorderStroke(1.dp, JournalColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Обмен .xlsx (AJ_META_V1)",
+                style = MaterialTheme.typography.bodySmall,
+                color = JournalColors.TextSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onExportMultiDay,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, JournalColors.Border),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        "Экспорт за период",
+                        color = JournalColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                OutlinedButton(
+                    onClick = onImportXlsx,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, JournalColors.Accent),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        "Импорт .xlsx",
+                        color = JournalColors.Accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoCommitBlock(
+    enabled: Boolean,
+    lastAt: String?,
+    onToggle: (Boolean) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = JournalColors.Surface,
+        border = BorderStroke(1.dp, JournalColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Автозачёт дня в статистику в 23:00",
+                    color = JournalColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = lastAt?.let {
+                        "Последний автозачёт: ${it.replace('T', ' ').take(16)}"
+                    } ?: "Автозачёт ещё не выполнялся",
+                    color = JournalColors.TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = JournalColors.Accent
+                )
+            )
         }
     }
 }

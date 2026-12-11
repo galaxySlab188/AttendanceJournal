@@ -23,7 +23,13 @@ data class JournalStats(
     val v: Int = 1,
     val n: Int = 0,
     val last: String = "",
-    val s: Map<String, List<Int>> = emptyMap()
+    val s: Map<String, List<Int>> = emptyMap(),
+    /**
+     * Даты (YYYY-MM-DD), уже зачтённые в статистику. Гарантирует идемпотентность
+     * автозачёта: повторный запуск за ту же дату не дублирует часы и пропуски.
+     * Пустой список по умолчанию сохраняет совместимость с версиями 1.0–1.1.1.
+     */
+    val committed: List<String> = emptyList()
 ) {
     fun normalized(studentCount: Int? = null): JournalStats {
         val safeVersion = if (v <= 0) 1 else v
@@ -51,7 +57,8 @@ data class JournalStats(
             v = safeVersion,
             n = safeN,
             last = last.trim(),
-            s = cleanS
+            s = cleanS,
+            committed = committed.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         )
     }
 }

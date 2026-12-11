@@ -491,6 +491,199 @@ object CustomOoxmlExporter {
         sb.append("""<c r="$ref" s="$styleId"><v>$formatted</v></c>""")
     }
 
+    // ---------- Многодневный экспорт (v1.2.0) ----------
+
+    private fun selectedStudents(config: JournalConfig, filter: SubgroupMode): List<Pair<Int, String>> {
+        val out = ArrayList<Pair<Int, String>>()
+        config.subgroups.forEachIndexed { sgIdx, sg ->
+            sg.students.forEach { st -> if (config.matchesFilter(sgIdx, st, filter)) out += sgIdx to st }
+        }
+        return out
+    }
+
+    private fun subgroupLabel(config: JournalConfig, sgIdx: Int, name: String): String =
+        when (config.subgroupOf(sgIdx, name).name) {
+            "GROUP_A" -> "А"
+            "GROUP_B" -> "Б"
+            else -> "—"
+        }
+
+    fun exportMultiDay(
+        config: JournalConfig,
+        records: List<DailyAttendanceRecord>,
+        filter: SubgroupMode,
+        output: OutputStream
+    ) {
+        val sorted = records.sortedBy { it.date }
+        val summaryXml = buildMultiDaySummaryXml(config, sorted, filter)
+        val metaXml = buildMultiDayMetaXml(config, sorted, filter)
+        ZipOutputStream(BufferedOutputStream(output, 16384), StandardCharsets.UTF_8).use { zip ->
+            writeEntry(zip, "[Content_Types].xml", buildContentTypesXml(true))
+            writeEntry(zip, "_rels/.rels", buildRootRelsXml())
+            writeEntry(zip, "xl/workbook.xml", buildMultiDayWorkbookXml())
+            writeEntry(zip, "xl/_rels/workbook.xml.rels", buildWorkbookRelsXml(true))
+            writeEntry(zip, "xl/styles.xml", buildStylesXml())
+            writeEntry(zip, "xl/worksheets/sheet1.xml", summaryXml)
+            writeEntry(zip, "xl/worksheets/sheet2.xml", metaXml)
+        }
+    }
+
+    private fun buildMultiDayWorkbookXml(): String = buildString {
+        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        append("""<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">""")
+        append("""<sheets>""")
+        append("""<sheet name="Сводка" sheetId="1" r:id="rId1"/>""")
+        append("""<sheet name="AJ_META_V1" sheetId="2" r:id="rId2"/>""")
+        append("""</sheets>""")
+        append("""</workbook>""")
+    }
+
+    private fun buildMultiDaySummaryXml(
+        config: JournalConfig,
+        records: List<DailyAttendanceRecord>,
+        filter: SubgroupMode
+    ): String {
+        val students = selectedStudents(config, filter)
+        val serial = DateTimeFormatter.ofPattern("dd.MM")
+        val headers = ArrayList<String>()
+        headers += "№"
+        headers += "Студент"
+        headers += "Подгруппа"
+        records.forEach { rec -> headers += (ScheduleCalculator.parseDateOrNull(rec.date)?.format(serial) ?: rec.date) }
+        headers += "Пропуски"
+        headers += "Уважительные"
+        headers += "Неуважительные"
+        headers += "%"
+
+        val sb = StringBuilder(max(4096, students.size * records.size * 48))
+        sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>""")
+        headers.forEachIndexed { idx, _ ->
+            val w = when (idx) {
+                0 -> 5
+                1 -> 28
+                2 -> 12
+                headers.lastIndex - 3 -> 12
+                headers.lastIndex - 2 -> 14
+                headers.lastIndex - 1 -> 16
+                headers.lastIndex -> 12
+                else -> 12
+            }
+            sb.append("""<col min="${idx + 1}" max="${idx + 1}" width="$w" customWidth="1"/>""")
+        }
+        sb.append("</cols><sheetData>")
+        appendTextRow(sb, 1, listOf("Сводная ведомость — ${config.groupName.ifBlank { "Группа" }}"), STYLE_TITLE)
+        appendTextRow(sb, 2, listOf("Дней: ${records.size} · студентов: ${students.size}"), STYLE_META)
+        appendTextRow(sb, 4, headers, STYLE_HEADER)
+
+        var rowIdx = 5
+        students.forEachIndexed { idx, (sgIdx, name) ->
+            sb.append("""<row r="$rowIdx">""")
+            var col = 0
+            appendNumCell(sb, col++, rowIdx, idx + 1, STYLE_CELL_NUM)
+            appendStrCell(sb, col++, rowIdx, name, STYLE_CELL_TEXT)
+            appendStrCell(sb, col++, rowIdx, subgroupLabel(config, sgIdx, name), STYLE_CELL_TEXT)
+
+            var absences = 0
+            var excused = 0
+            var unexcused = 0
+            var presentSlots = 0
+            var totalSlots = 0
+            records.forEach { rec ->
+                val eff = ScheduleCalculator.effectiveClassesForDay(
+                    config, ScheduleCalculator.parseDateOrDefault(rec.date), rec
+                )
+                val classCount = eff.classes.size
+                if (classCount <= 0) {
+                    appendStrCell(sb, col++, rowIdx, "—", STYLE_CELL_TEXT)
+                } else {
+                    val mark = ScheduleCalculator.resolveStudentMark(rec, sgIdx, name, classCount)
+                    val dayAbs = mark.marks.count { !it }
+                    val dayExc = if (dayAbs > 0 && StatsCalculator.isExcusedReason(mark.reason)) dayAbs else 0
+                    absences += dayAbs
+                    excused += dayExc
+                    unexcused += dayAbs - dayExc
+                    presentSlots += classCount - dayAbs
+                    totalSlots += classCount
+                    val status = buildString {
+                        append(mark.marks.joinToString("") { if (it) config.presentSymbol else config.absentSymbol })
+                        if (dayAbs > 0 && !mark.reason.isNullOrBlank()) append(" (").append(mark.reason.trim()).append(")")
+                    }
+                    appendStrCell(sb, col++, rowIdx, status, STYLE_CELL_TEXT)
+                }
+            }
+            val pct = if (totalSlots > 0) ((presentSlots.toDouble() / totalSlots) * 1000.0).roundToInt() / 10.0 else 100.0
+            appendNumCell(sb, col++, rowIdx, absences, STYLE_CELL_NUM)
+            appendNumCell(sb, col++, rowIdx, excused, STYLE_CELL_NUM)
+            appendNumCell(sb, col++, rowIdx, unexcused, STYLE_CELL_NUM)
+            appendPctCell(sb, col, rowIdx, pct, STYLE_CELL_PCT)
+            sb.append("</row>")
+            rowIdx += 1
+        }
+        sb.append("</sheetData></worksheet>")
+        return sb.toString()
+    }
+
+    private fun buildMultiDayMetaXml(
+        config: JournalConfig,
+        records: List<DailyAttendanceRecord>,
+        filter: SubgroupMode
+    ): String {
+        val students = selectedStudents(config, filter)
+        val rows = ArrayList<List<String>>()
+        rows += listOf("AJ_META_V1", "1")
+        rows += listOf("GROUP", config.groupName)
+        rows += listOf("PRESENT", config.presentSymbol, "ABSENT", config.absentSymbol)
+        rows += listOf("REASONS", config.reasons.joinToString(","))
+        rows += listOf(
+            "SUBGROUPS",
+            students.joinToString(";") { (sgIdx, name) ->
+                "${ScheduleCalculator.studentKey(sgIdx, name)}=${config.subgroupOf(sgIdx, name).name}"
+            }
+        )
+        rows += listOf("")
+        rows += listOf(
+            "TYPE", "DATE", "WEEKOVERRIDE", "CLASSCOUNTOVERRIDE", "CUSTOM",
+            "SUBJECTS", "STUDENTKEY", "STUDENTNAME", "SUBGROUP", "MARKS", "REASON"
+        )
+        records.forEach { rec ->
+            val eff = ScheduleCalculator.effectiveClassesForDay(
+                config, ScheduleCalculator.parseDateOrDefault(rec.date), rec
+            )
+            rows += listOf(
+                "DAY", rec.date,
+                rec.weekOverride?.toString() ?: "",
+                rec.classCountOverride?.toString() ?: "",
+                if (rec.customClasses != null) "1" else "0",
+                eff.classes.joinToString("|")
+            )
+            students.forEach { (sgIdx, name) ->
+                val mark = ScheduleCalculator.resolveStudentMark(rec, sgIdx, name, eff.classes.size)
+                rows += listOf(
+                    "MARK", rec.date, "", "", "", "",
+                    ScheduleCalculator.studentKey(sgIdx, name), name,
+                    config.subgroupOf(sgIdx, name).name,
+                    mark.marks.joinToString("") { if (it) "1" else "0" },
+                    mark.reason.orEmpty()
+                )
+            }
+        }
+
+        val widths = intArrayOf(10, 12, 15, 19, 8, 42, 20, 28, 12, 12, 14)
+        val sb = StringBuilder(rows.size * 96)
+        sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>""")
+        widths.forEachIndexed { idx, w ->
+            sb.append("""<col min="${idx + 1}" max="${idx + 1}" width="$w" customWidth="1"/>""")
+        }
+        sb.append("</cols><sheetData>")
+        rows.forEachIndexed { idx, values ->
+            appendTextRow(sb, idx + 1, values, STYLE_CELL_TEXT)
+        }
+        sb.append("</sheetData></worksheet>")
+        return sb.toString()
+    }
+
     internal fun colLetters(zeroBasedIndex: Int): String {
         var idx = zeroBasedIndex
         val chars = StringBuilder(3)
