@@ -45,3 +45,6 @@ keystore.properties
 *.sqlite
 *.key
 *.pem
+
+# LibreOffice lock files
+.~lock.*#
