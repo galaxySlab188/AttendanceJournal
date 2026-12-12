@@ -39,7 +39,7 @@
 
 ### 2.2. Нативный Android-клиент
 
-Стек: **Kotlin 2.2**, **Jetpack Compose**, **Material 3 Adaptive**, **kotlinx.serialization**, Java 17. Сборка: `applicationId = com.attendancejournal.app`, `versionName = 1.2.1`, `versionCode = 7`, `minSdk = 26` (Android 8.0), `targetSdk = compileSdk = 37`.
+Стек: **Kotlin 2.2**, **Jetpack Compose**, **Material 3 Adaptive**, **kotlinx.serialization**, Java 17. Сборка: `applicationId = com.attendancejournal.app`, `versionName = 1.2.2`, `versionCode = 8`, `minSdk = 26` (Android 8.0), `targetSdk = compileSdk = 37`.
 
 Обоснование нативного стека: полный офлайн-режим без сетевых вызовов на критическом пути отметки; доступ к файловой системе устройства для детерминированного локального хранения; адаптивная разметка `ListDetailPaneScaffold` (список студентов / живое превью отчёта) для телефонов и планшетов одним кодовым базисом.
 
@@ -112,6 +112,7 @@
 
 | Релиз | Размер APK | SHA-256 (digest) |
 | :--- | ---: | :--- |
+| `v1.2.2` | 1 859 240 Б | `C4BAC5FC…449C8` |
 | `v1.2.1` | 1 859 240 Б | `94EDECC8…432D3` |
 | `v1.2.0` | 1 842 856 Б | `2139D232…6D2F1B` |
 | `v1.1.1` | 1 774 233 Б | `BE755A69…20A831` |
@@ -246,7 +247,7 @@ flowchart TD
 ## Приложение: сводка ключевых реквизитов
 
 - Публичный репозиторий: `github.com/galaxySlab188/AttendanceJournal` (Public, MIT, Kotlin).
-- Актуальный релиз: `v1.2.1` (`AttendanceJournal-1.2.1-universal-release.apk`, 1 859 240 Б, `SHA-256 94EDECC8…432D3`).
+- Актуальный релиз: `v1.2.2` (`AttendanceJournal-1.2.2-universal-release.apk`, 1 859 240 Б, `SHA-256 C4BAC5FC…449C8`). Исправление v1.2.2: цвета интерфейса читают роли текущей схемы MaterialTheme, поэтому динамическая палитра Material You перекрашивает весь UI, а не только кнопку «Скопировать».
 - Поддержка платформ: Android 8.0–17 (`minSdk 26`, `targetSdk 37`).
 - Режим данных: 100% офлайн, JSON на устройстве, без облачной БД и телеметрии.
 - Формат отчётности: текст, `.xlsx` (без внешних библиотек), `.csv` (UTF-8 BOM, разделитель `;`) в веб-версии.

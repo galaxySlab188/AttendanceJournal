@@ -94,6 +94,10 @@ class JournalController(private val repository: JournalRepository) {
     var useDynamicColor by mutableStateOf(repository.loadUseDynamicColor())
         private set
 
+    /** Одноразовое предупреждение для UI (например, Material You недоступен на этой версии Android). */
+    var userWarning by mutableStateOf<String?>(null)
+        private set
+
     var autoCommitEnabled by mutableStateOf(repository.isAutoCommitEnabled())
         private set
 
@@ -110,6 +114,10 @@ class JournalController(private val repository: JournalRepository) {
         private set
 
     init {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S && useDynamicColor) {
+            useDynamicColor = false
+            repository.saveUseDynamicColor(false)
+        }
         subgroupFilter = autoFilterForDay()
         // Догоняющий зачёт при каждом запуске: фиксируем незачтённые прошедшие дни
         // и сегодняшний после 23:00. Ошибки не должны блокировать старт приложения.
@@ -350,8 +358,19 @@ class JournalController(private val repository: JournalRepository) {
     }
 
     fun setUseDynamicColorValue(enabled: Boolean) {
+        // Material You доступен только на Android 12+ (API 31). На более старых
+        // версиях честно сообщаем об ограничении, переключатель не включаем,
+        // а приложение продолжает работу с фирменной темой.
+        if (enabled && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) {
+            userWarning = "Ваша версия Android не поддерживает Material You (нужен Android 12 и выше). Оставлена фирменная тема — приложение работает как прежде."
+            return
+        }
         useDynamicColor = enabled
         repository.saveUseDynamicColor(enabled)
+    }
+
+    fun dismissUserWarning() {
+        userWarning = null
     }
 
     fun buildFormattedJournal(): String {

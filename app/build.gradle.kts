@@ -61,8 +61,8 @@ android {
         applicationId = "com.attendancejournal.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 7
-        versionName = "1.2.1"
+        versionCode = 8
+        versionName = "1.2.2"
 
         vectorDrawables {
             useSupportLibrary = true

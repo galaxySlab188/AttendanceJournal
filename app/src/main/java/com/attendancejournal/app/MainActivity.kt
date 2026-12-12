@@ -143,6 +143,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val userWarning = controller.userWarning
+                LaunchedEffect(userWarning) {
+                    if (userWarning != null) {
+                        Toast.makeText(context, userWarning, Toast.LENGTH_LONG).show()
+                        controller.dismissUserWarning()
+                    }
+                }
+
                 val loadError = controller.configLoadError
                 if (loadError != null && controller.isPersonal) {
                     Scaffold(containerColor = JournalColors.Background) { padding ->

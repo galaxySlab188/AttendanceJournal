@@ -15,7 +15,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-object JournalColors {
+/**
+ * Фирменные цвета (статика). Используются только для построения брендовой
+ * [DarkColorScheme] вне композиции — туда composable-геттеры ходить не могут.
+ */
+private object BrandColors {
     val Background = Color(0xFF0D0D0F)
     val Surface = Color(0xFF151519)
     val SurfaceElevated = Color(0xFF1E1E24)
@@ -24,6 +28,42 @@ object JournalColors {
     val AccentSoft = Color(0x29FF6B00)
     val TextPrimary = Color(0xFFF2F2F6)
     val TextSecondary = Color(0xFF9898A6)
+    val Absent = Color(0xFFFF5C5C)
+}
+
+/**
+ * Цвета интерфейса. Тематические свойства читают текущую схему
+ * [MaterialTheme.colorScheme]: в фирменном режиме роли схемы построены из тех же
+ * значений, а при включённом Material You весь интерфейс перекрашивается целиком —
+ * раньше захардкоженные константы не давали динамической палитре применяться
+ * ни к чему, кроме компонентов, читавших colorScheme напрямую.
+ * Семантические цвета присутствия/отсутствия статичны в обоих режимах.
+ */
+object JournalColors {
+    val Background: Color
+        @Composable get() = MaterialTheme.colorScheme.background
+
+    val Surface: Color
+        @Composable get() = MaterialTheme.colorScheme.surface
+
+    val SurfaceElevated: Color
+        @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+
+    val Border: Color
+        @Composable get() = MaterialTheme.colorScheme.outlineVariant
+
+    val Accent: Color
+        @Composable get() = MaterialTheme.colorScheme.primary
+
+    val AccentSoft: Color
+        @Composable get() = MaterialTheme.colorScheme.primaryContainer
+
+    val TextPrimary: Color
+        @Composable get() = MaterialTheme.colorScheme.onSurface
+
+    val TextSecondary: Color
+        @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+
     val Present = Color(0xFF4ADE80)
     val PresentBg = Color(0x1F4ADE80)
     val Absent = Color(0xFFFF5C5C)
@@ -31,21 +71,21 @@ object JournalColors {
 }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = JournalColors.Accent,
+    primary = BrandColors.Accent,
     onPrimary = Color(0xFF111111),
-    primaryContainer = JournalColors.AccentSoft,
-    onPrimaryContainer = JournalColors.Accent,
+    primaryContainer = BrandColors.AccentSoft,
+    onPrimaryContainer = BrandColors.Accent,
     secondary = Color(0xFFB0B0BD),
     onSecondary = Color(0xFF121215),
-    background = JournalColors.Background,
-    onBackground = JournalColors.TextPrimary,
-    surface = JournalColors.Surface,
-    onSurface = JournalColors.TextPrimary,
-    surfaceVariant = JournalColors.SurfaceElevated,
-    onSurfaceVariant = JournalColors.TextSecondary,
-    outline = JournalColors.Border,
-    outlineVariant = JournalColors.Border,
-    error = JournalColors.Absent
+    background = BrandColors.Background,
+    onBackground = BrandColors.TextPrimary,
+    surface = BrandColors.Surface,
+    onSurface = BrandColors.TextPrimary,
+    surfaceVariant = BrandColors.SurfaceElevated,
+    onSurfaceVariant = BrandColors.TextSecondary,
+    outline = BrandColors.Border,
+    outlineVariant = BrandColors.Border,
+    error = BrandColors.Absent
 )
 
 private val LightColorScheme = lightColorScheme(
