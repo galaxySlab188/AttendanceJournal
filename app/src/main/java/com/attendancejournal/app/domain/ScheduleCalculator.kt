@@ -9,6 +9,16 @@ import java.time.temporal.ChronoUnit
 
 object ScheduleCalculator {
 
+    /** Статус отметки по одной паре. */
+    enum class ClassStatus { PRESENT, LATE, ABSENT }
+
+    fun statusOf(mark: StudentDayMark?, index: Int): ClassStatus {
+        val present = mark?.marks?.getOrNull(index) ?: true
+        if (!present) return ClassStatus.ABSENT
+        val late = mark?.late?.getOrNull(index) ?: false
+        return if (late) ClassStatus.LATE else ClassStatus.PRESENT
+    }
+
     fun parseDateOrNull(isoDate: String): LocalDate? =
         runCatching { LocalDate.parse(isoDate.trim()) }.getOrNull()
 
@@ -86,8 +96,6 @@ object ScheduleCalculator {
             }
             else -> scheduled
         }
-        // Режим подгрупп берётся из базового расписания по позиции пары; при
-        // добавленных вручную парах недостающие позиции трактуются как ALL.
         val scheduledModes = config.classModesForDay(activeWeek, date.dayOfWeek.name)
         val displayModes = List(displayClasses.size) { index ->
             scheduledModes.getOrNull(index) ?: SubgroupMode.ALL
@@ -120,12 +128,21 @@ object ScheduleCalculator {
         )
     }
 
+    private fun alignedLate(current: StudentDayMark?, targetCount: Int): List<Boolean> {
+        val existing = current?.late.orEmpty()
+        return if (existing.size >= targetCount) {
+            existing.take(targetCount)
+        } else {
+            existing + List(targetCount - existing.size) { false }
+        }
+    }
+
     fun adjustMarksForCount(
         current: StudentDayMark?,
         targetCount: Int
     ): StudentDayMark {
         if (targetCount <= 0) {
-            return StudentDayMark(marks = emptyList(), reason = null)
+            return StudentDayMark(marks = emptyList(), reason = null, late = emptyList())
         }
         val currentMarks = current?.marks.orEmpty()
         val adjusted = if (currentMarks.size >= targetCount) {
@@ -133,8 +150,9 @@ object ScheduleCalculator {
         } else {
             currentMarks + List(targetCount - currentMarks.size) { true }
         }
-        val reason = if (adjusted.all { it }) null else current?.reason
-        return StudentDayMark(marks = adjusted, reason = reason)
+        val late = alignedLate(current, targetCount)
+        val reason = if (adjusted.all { it } && late.none { it }) null else current?.reason
+        return StudentDayMark(marks = adjusted, reason = reason, late = late)
     }
 
     fun removeClassMarkAt(
@@ -146,11 +164,10 @@ object ScheduleCalculator {
             return adjustMarksForCount(current, (previousCount - 1).coerceAtLeast(0))
         }
         val normalized = adjustMarksForCount(current, previousCount)
-        val nextMarks = normalized.marks.toMutableList().apply {
-            removeAt(removeIndex)
-        }
-        val nextReason = if (nextMarks.all { it }) null else normalized.reason
-        return StudentDayMark(marks = nextMarks, reason = nextReason)
+        val nextMarks = normalized.marks.toMutableList().apply { removeAt(removeIndex) }
+        val nextLate = normalized.late.toMutableList().apply { removeAt(removeIndex) }
+        val nextReason = if (nextMarks.all { it } && nextLate.none { it }) null else normalized.reason
+        return StudentDayMark(marks = nextMarks, reason = nextReason, late = nextLate)
     }
 
     fun swapClassMarks(
@@ -164,11 +181,12 @@ object ScheduleCalculator {
         }
         val normalized = adjustMarksForCount(current, classCount)
         val nextMarks = normalized.marks.toMutableList().apply {
-            val tmp = this[fromIndex]
-            this[fromIndex] = this[toIndex]
-            this[toIndex] = tmp
+            val tmp = this[fromIndex]; this[fromIndex] = this[toIndex]; this[toIndex] = tmp
         }
-        return StudentDayMark(marks = nextMarks, reason = normalized.reason)
+        val nextLate = normalized.late.toMutableList().apply {
+            val tmp = this[fromIndex]; this[fromIndex] = this[toIndex]; this[toIndex] = tmp
+        }
+        return StudentDayMark(marks = nextMarks, reason = normalized.reason, late = nextLate)
     }
 
     fun addClassMarkAtEnd(
@@ -177,8 +195,9 @@ object ScheduleCalculator {
     ): StudentDayMark {
         val normalized = adjustMarksForCount(current, previousCount)
         val nextMarks = normalized.marks + true
-        val nextReason = if (nextMarks.all { it }) null else normalized.reason
-        return StudentDayMark(marks = nextMarks, reason = nextReason)
+        val nextLate = normalized.late + false
+        val nextReason = if (nextMarks.all { it } && nextLate.none { it }) null else normalized.reason
+        return StudentDayMark(marks = nextMarks, reason = nextReason, late = nextLate)
     }
 
     fun toggleWholeDay(
@@ -189,15 +208,17 @@ object ScheduleCalculator {
         if (classCount <= 0) return StudentDayMark()
         val normalized = adjustMarksForCount(current, classCount)
         val allPresent = normalized.marks.all { it }
-        return if (allPresent) {
+        return if (allPresent && normalized.late.none { it }) {
             StudentDayMark(
                 marks = List(classCount) { false },
-                reason = normalized.reason ?: defaultReason
+                reason = normalized.reason ?: defaultReason,
+                late = List(classCount) { false }
             )
         } else {
             StudentDayMark(
                 marks = List(classCount) { true },
-                reason = null
+                reason = null,
+                late = List(classCount) { false }
             )
         }
     }
@@ -210,17 +231,49 @@ object ScheduleCalculator {
     ): StudentDayMark {
         if (classCount <= 0 || classIndex !in 0 until classCount) return StudentDayMark()
         val normalized = adjustMarksForCount(current, classCount)
-        val wasAllPresent = normalized.marks.all { it }
-        val updatedMarks = normalized.marks.toMutableList().apply {
-            this[classIndex] = !this[classIndex]
-        }
-        val isNowAllPresent = updatedMarks.all { it }
+        val wasAllPresent = normalized.marks.all { it } && normalized.late.none { it }
+        val updatedMarks = normalized.marks.toMutableList().apply { this[classIndex] = !this[classIndex] }
+        val updatedLate = normalized.late.toMutableList().apply { this[classIndex] = false }
+        val isNowAllPresent = updatedMarks.all { it } && updatedLate.none { it }
         val nextReason = when {
             isNowAllPresent -> null
             wasAllPresent -> defaultReason
             else -> normalized.reason
         }
-        return StudentDayMark(marks = updatedMarks, reason = nextReason)
+        return StudentDayMark(marks = updatedMarks, reason = nextReason, late = updatedLate)
+    }
+
+    /**
+     * Циклическое переключение статуса пары: Присутствовал (+) → Опоздал (ОП) → Отсутствовал (−) → Присутствовал.
+     */
+    fun cycleClassStatus(
+        current: StudentDayMark?,
+        classIndex: Int,
+        classCount: Int,
+        defaultReason: String?
+    ): StudentDayMark {
+        if (classCount <= 0 || classIndex !in 0 until classCount) return StudentDayMark()
+        val normalized = adjustMarksForCount(current, classCount)
+        val wasAllPresent = normalized.marks.all { it } && normalized.late.none { it }
+        val nextStatus = when (statusOf(normalized, classIndex)) {
+            ClassStatus.PRESENT -> ClassStatus.LATE
+            ClassStatus.LATE -> ClassStatus.ABSENT
+            ClassStatus.ABSENT -> ClassStatus.PRESENT
+        }
+        val updatedMarks = normalized.marks.toMutableList()
+        val updatedLate = normalized.late.toMutableList()
+        when (nextStatus) {
+            ClassStatus.PRESENT -> { updatedMarks[classIndex] = true; updatedLate[classIndex] = false }
+            ClassStatus.LATE -> { updatedMarks[classIndex] = true; updatedLate[classIndex] = true }
+            ClassStatus.ABSENT -> { updatedMarks[classIndex] = false; updatedLate[classIndex] = false }
+        }
+        val isNowAllPresent = updatedMarks.all { it } && updatedLate.none { it }
+        val nextReason = when {
+            isNowAllPresent -> null
+            wasAllPresent -> defaultReason
+            else -> normalized.reason
+        }
+        return StudentDayMark(marks = updatedMarks, reason = nextReason, late = updatedLate)
     }
 
     fun cycleReason(

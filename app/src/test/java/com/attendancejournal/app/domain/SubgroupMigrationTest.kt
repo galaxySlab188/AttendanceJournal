@@ -74,8 +74,8 @@ class SubgroupMigrationTest {
         // Накопленная статистика за семестр сохранена без потерь.
         assertEquals(12, parsed.stats?.n)
         assertEquals("2026-11-23", parsed.stats?.last)
-        assertEquals(listOf(5, 1, 0), parsed.stats?.s?.get("0"))
-        assertEquals(listOf(3, 1, 2), parsed.stats?.s?.get("3"))
+        assertEquals(listOf(5, 1, 0, 0), parsed.stats?.s?.get("0"))
+        assertEquals(listOf(3, 1, 2, 0), parsed.stats?.s?.get("3"))
 
         // Отсутствие привязки трактуется как общий поток: фильтры ничего не теряют.
         assertTrue(parsed.matchesFilter(0, "Иванов Иван", SubgroupMode.GROUP_A))
@@ -153,11 +153,11 @@ class SubgroupMigrationTest {
         val result = StatsCalculator.applySessionToStats(config, date, record, SubgroupMode.GROUP_A)
         assertTrue(result.applied)
         // Студенты группы Б (индексы 2,3) не тронуты — по нулям.
-        assertEquals(listOf(0, 0, 0), result.stats.s["2"])
-        assertEquals(listOf(0, 0, 0), result.stats.s["3"])
+        assertEquals(listOf(0, 0, 0, 0), result.stats.s["2"])
+        assertEquals(listOf(0, 0, 0, 0), result.stats.s["3"])
         // Группа А учтена как присутствующая.
-        assertEquals(listOf(3, 0, 0), result.stats.s["0"])
-        assertEquals(listOf(3, 0, 0), result.stats.s["1"])
+        assertEquals(listOf(3, 0, 0, 0), result.stats.s["0"])
+        assertEquals(listOf(3, 0, 0, 0), result.stats.s["1"])
     }
 
     @Test
@@ -203,8 +203,8 @@ class SubgroupMigrationTest {
         )
         val result = StatsCalculator.applySessionToStats(config, date, record)
         assertTrue(result.applied)
-        assertEquals(listOf(0, 0, 3), result.stats.s["2"])
-        assertEquals(listOf(3, 0, 0), result.stats.s["3"])
+        assertEquals(listOf(0, 0, 3, 0), result.stats.s["2"])
+        assertEquals(listOf(3, 0, 0, 0), result.stats.s["3"])
     }
 
     @Test
@@ -227,6 +227,6 @@ class SubgroupMigrationTest {
             stats = JournalStats(v = 1, n = 7, last = "2026-11-10", s = mapOf("0" to listOf(6, 1, 0)))
         ).normalized()
         assertEquals(7, legacy.stats?.n)
-        assertEquals(listOf(6, 1, 0), legacy.stats?.s?.get("0"))
+        assertEquals(listOf(6, 1, 0, 0), legacy.stats?.s?.get("0"))
     }
 }

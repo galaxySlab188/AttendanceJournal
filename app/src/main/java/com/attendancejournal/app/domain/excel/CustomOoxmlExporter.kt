@@ -26,6 +26,7 @@ data class ExcelStudentRow(
     val totalAbsences: Int,
     val excusedAbsences: Int,
     val unexcusedAbsences: Int,
+    val lateCount: Int,
     val attendancePercent: Double
 )
 
@@ -113,10 +114,15 @@ object ExcelReportBuilder {
 
         val rows = flatNames.mapIndexed { idx, (sgIdx, studentName) ->
             val mark = ScheduleCalculator.resolveStudentMark(record, sgIdx, studentName, classCount)
-            val statuses = mark.marks.map { isPresent ->
-                if (isPresent) config.presentSymbol else config.absentSymbol
+            val statuses = mark.marks.mapIndexed { i, isPresent ->
+                when {
+                    !isPresent -> config.absentSymbol
+                    mark.late.getOrNull(i) == true -> config.lateSymbol
+                    else -> config.presentSymbol
+                }
             }
             val absences = mark.marks.count { !it }
+            val lateCount = mark.marks.indices.count { i -> mark.marks[i] && mark.late.getOrNull(i) == true }
             val excused = if (absences > 0 && StatsCalculator.isExcusedReason(mark.reason)) absences else 0
             val unexcused = absences - excused
             val pct = if (classCount > 0) {
@@ -142,6 +148,7 @@ object ExcelReportBuilder {
                 totalAbsences = absences,
                 excusedAbsences = excused,
                 unexcusedAbsences = unexcused,
+                lateCount = lateCount,
                 attendancePercent = pct
             )
         }
@@ -301,6 +308,7 @@ object CustomOoxmlExporter {
             } else {
                 add("Статусы дня")
             }
+            add("Опоздали (ОП)")
             add("Пропуски всего")
             add("Уважительные")
             add("Неуважительные")
@@ -351,12 +359,14 @@ object CustomOoxmlExporter {
         var totalAbs = 0
         var totalExc = 0
         var totalUnexc = 0
+        var totalLate = 0
         var pctSum = 0.0
 
         dataset.rows.forEach { studentRow ->
             totalAbs += studentRow.totalAbsences
             totalExc += studentRow.excusedAbsences
             totalUnexc += studentRow.unexcusedAbsences
+            totalLate += studentRow.lateCount
             pctSum += studentRow.attendancePercent
 
             sb.append("""<row r="$rowIdx">""")
@@ -371,6 +381,7 @@ object CustomOoxmlExporter {
             } else {
                 appendStrCell(sb, col++, rowIdx, studentRow.statusSummary, STYLE_CELL_TEXT)
             }
+            appendNumCell(sb, col++, rowIdx, studentRow.lateCount, STYLE_CELL_NUM)
             appendNumCell(sb, col++, rowIdx, studentRow.totalAbsences, STYLE_CELL_NUM)
             appendNumCell(sb, col++, rowIdx, studentRow.excusedAbsences, STYLE_CELL_NUM)
             appendNumCell(sb, col++, rowIdx, studentRow.unexcusedAbsences, STYLE_CELL_NUM)
@@ -394,6 +405,7 @@ object CustomOoxmlExporter {
         repeat(statusColCount) {
             appendStrCell(sb, tCol++, rowIdx, "", STYLE_TOTAL_TEXT)
         }
+        appendNumCell(sb, tCol++, rowIdx, totalLate, STYLE_TOTAL_NUM)
         appendNumCell(sb, tCol++, rowIdx, totalAbs, STYLE_TOTAL_NUM)
         appendNumCell(sb, tCol++, rowIdx, totalExc, STYLE_TOTAL_NUM)
         appendNumCell(sb, tCol++, rowIdx, totalUnexc, STYLE_TOTAL_NUM)
@@ -406,8 +418,8 @@ object CustomOoxmlExporter {
 
     private fun buildStatsSheetXml(dataset: ExcelReportDataset): String {
         val stats = (dataset.cumulativeStats ?: JournalStats()).normalized(dataset.cumulativeStudentNames.size)
-        val headers = listOf("№", "Студент", "Присутствовал", "Уважительные", "Неуважительные", "Всего", "% посещаемости")
-        val widths = intArrayOf(6, 28, 16, 16, 18, 12, 18)
+        val headers = listOf("№", "Студент", "Присутствовал", "Опоздали (ОП)", "Уважительные", "Неуважительные", "Всего", "% посещаемости")
+        val widths = intArrayOf(6, 28, 16, 16, 16, 18, 12, 18)
         dataset.cumulativeStudentNames.forEach { name ->
             widths[1] = min(46, max(widths[1], name.length + 4))
         }
@@ -427,16 +439,19 @@ object CustomOoxmlExporter {
 
         var rowIdx = 6
         var sumP = 0
+        var sumL = 0
         var sumE = 0
         var sumU = 0
         dataset.cumulativeStudentNames.forEachIndexed { idx, name ->
-            val triple = stats.s[idx.toString()] ?: listOf(0, 0, 0)
-            val p = triple.getOrElse(0) { 0 }.coerceAtLeast(0)
-            val e = triple.getOrElse(1) { 0 }.coerceAtLeast(0)
-            val u = triple.getOrElse(2) { 0 }.coerceAtLeast(0)
-            val total = p + e + u
-            val pct = if (total > 0) ((p.toDouble() / total.toDouble()) * 1000.0).roundToInt() / 10.0 else 100.0
+            val quad = stats.s[idx.toString()] ?: listOf(0, 0, 0, 0)
+            val p = quad.getOrElse(0) { 0 }.coerceAtLeast(0)
+            val e = quad.getOrElse(1) { 0 }.coerceAtLeast(0)
+            val u = quad.getOrElse(2) { 0 }.coerceAtLeast(0)
+            val l = quad.getOrElse(3) { 0 }.coerceAtLeast(0)
+            val total = p + l + e + u
+            val pct = if (total > 0) (((p + l).toDouble() / total.toDouble()) * 1000.0).roundToInt() / 10.0 else 100.0
             sumP += p
+            sumL += l
             sumE += e
             sumU += u
 
@@ -444,24 +459,26 @@ object CustomOoxmlExporter {
             appendNumCell(sb, 0, rowIdx, idx + 1, STYLE_CELL_NUM)
             appendStrCell(sb, 1, rowIdx, name, STYLE_CELL_TEXT)
             appendNumCell(sb, 2, rowIdx, p, STYLE_CELL_NUM)
-            appendNumCell(sb, 3, rowIdx, e, STYLE_CELL_NUM)
-            appendNumCell(sb, 4, rowIdx, u, STYLE_CELL_NUM)
-            appendNumCell(sb, 5, rowIdx, total, STYLE_CELL_NUM)
-            appendPctCell(sb, 6, rowIdx, pct, STYLE_CELL_PCT)
+            appendNumCell(sb, 3, rowIdx, l, STYLE_CELL_NUM)
+            appendNumCell(sb, 4, rowIdx, e, STYLE_CELL_NUM)
+            appendNumCell(sb, 5, rowIdx, u, STYLE_CELL_NUM)
+            appendNumCell(sb, 6, rowIdx, total, STYLE_CELL_NUM)
+            appendPctCell(sb, 7, rowIdx, pct, STYLE_CELL_PCT)
             sb.append("</row>")
             rowIdx += 1
         }
 
-        val grandTotal = sumP + sumE + sumU
-        val avgPct = if (grandTotal > 0) ((sumP.toDouble() / grandTotal.toDouble()) * 1000.0).roundToInt() / 10.0 else 100.0
+        val grandTotal = sumP + sumL + sumE + sumU
+        val avgPct = if (grandTotal > 0) (((sumP + sumL).toDouble() / grandTotal.toDouble()) * 1000.0).roundToInt() / 10.0 else 100.0
         sb.append("""<row r="$rowIdx">""")
         appendStrCell(sb, 0, rowIdx, "", STYLE_TOTAL_TEXT)
         appendStrCell(sb, 1, rowIdx, "Итого", STYLE_TOTAL_TEXT)
         appendNumCell(sb, 2, rowIdx, sumP, STYLE_TOTAL_NUM)
-        appendNumCell(sb, 3, rowIdx, sumE, STYLE_TOTAL_NUM)
-        appendNumCell(sb, 4, rowIdx, sumU, STYLE_TOTAL_NUM)
-        appendNumCell(sb, 5, rowIdx, grandTotal, STYLE_TOTAL_NUM)
-        appendPctCell(sb, 6, rowIdx, avgPct, STYLE_TOTAL_PCT)
+        appendNumCell(sb, 3, rowIdx, sumL, STYLE_TOTAL_NUM)
+        appendNumCell(sb, 4, rowIdx, sumE, STYLE_TOTAL_NUM)
+        appendNumCell(sb, 5, rowIdx, sumU, STYLE_TOTAL_NUM)
+        appendNumCell(sb, 6, rowIdx, grandTotal, STYLE_TOTAL_NUM)
+        appendPctCell(sb, 7, rowIdx, avgPct, STYLE_TOTAL_PCT)
         sb.append("</row></sheetData></worksheet>")
         return sb.toString()
     }
@@ -550,6 +567,7 @@ object CustomOoxmlExporter {
         headers += "Студент"
         headers += "Подгруппа"
         records.forEach { rec -> headers += (ScheduleCalculator.parseDateOrNull(rec.date)?.format(serial) ?: rec.date) }
+        headers += "Опоздания (ОП)"
         headers += "Пропуски"
         headers += "Уважительные"
         headers += "Неуважительные"
@@ -558,16 +576,12 @@ object CustomOoxmlExporter {
         val sb = StringBuilder(max(4096, students.size * records.size * 48))
         sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
         sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>""")
-        headers.forEachIndexed { idx, _ ->
+        headers.forEachIndexed { idx, header ->
             val w = when (idx) {
                 0 -> 5
                 1 -> 28
                 2 -> 12
-                headers.lastIndex - 3 -> 12
-                headers.lastIndex - 2 -> 14
-                headers.lastIndex - 1 -> 16
-                headers.lastIndex -> 12
-                else -> 12
+                else -> max(12, header.length + 4)
             }
             sb.append("""<col min="${idx + 1}" max="${idx + 1}" width="$w" customWidth="1"/>""")
         }
@@ -587,6 +601,7 @@ object CustomOoxmlExporter {
             var absences = 0
             var excused = 0
             var unexcused = 0
+            var lateSlots = 0
             var presentSlots = 0
             var totalSlots = 0
             records.forEach { rec ->
@@ -599,20 +614,29 @@ object CustomOoxmlExporter {
                 } else {
                     val mark = ScheduleCalculator.resolveStudentMark(rec, sgIdx, name, classCount)
                     val dayAbs = mark.marks.count { !it }
+                    val dayLate = mark.marks.indices.count { i -> mark.marks[i] && mark.late.getOrNull(i) == true }
                     val dayExc = if (dayAbs > 0 && StatsCalculator.isExcusedReason(mark.reason)) dayAbs else 0
                     absences += dayAbs
                     excused += dayExc
                     unexcused += dayAbs - dayExc
+                    lateSlots += dayLate
                     presentSlots += classCount - dayAbs
                     totalSlots += classCount
                     val status = buildString {
-                        append(mark.marks.joinToString("") { if (it) config.presentSymbol else config.absentSymbol })
+                        append(mark.marks.mapIndexed { i, isPresent ->
+                            when {
+                                !isPresent -> config.absentSymbol
+                                mark.late.getOrNull(i) == true -> config.lateSymbol
+                                else -> config.presentSymbol
+                            }
+                        }.joinToString(""))
                         if (dayAbs > 0 && !mark.reason.isNullOrBlank()) append(" (").append(mark.reason.trim()).append(")")
                     }
                     appendStrCell(sb, col++, rowIdx, status, STYLE_CELL_TEXT)
                 }
             }
             val pct = if (totalSlots > 0) ((presentSlots.toDouble() / totalSlots) * 1000.0).roundToInt() / 10.0 else 100.0
+            appendNumCell(sb, col++, rowIdx, lateSlots, STYLE_CELL_NUM)
             appendNumCell(sb, col++, rowIdx, absences, STYLE_CELL_NUM)
             appendNumCell(sb, col++, rowIdx, excused, STYLE_CELL_NUM)
             appendNumCell(sb, col++, rowIdx, unexcused, STYLE_CELL_NUM)
@@ -633,7 +657,7 @@ object CustomOoxmlExporter {
         val rows = ArrayList<List<String>>()
         rows += listOf("AJ_META_V1", "1")
         rows += listOf("GROUP", config.groupName)
-        rows += listOf("PRESENT", config.presentSymbol, "ABSENT", config.absentSymbol)
+        rows += listOf("PRESENT", config.presentSymbol, "ABSENT", config.absentSymbol, "LATE", config.lateSymbol)
         rows += listOf("REASONS", config.reasons.joinToString(","))
         rows += listOf(
             "SUBGROUPS",
@@ -663,7 +687,13 @@ object CustomOoxmlExporter {
                     "MARK", rec.date, "", "", "", "",
                     ScheduleCalculator.studentKey(sgIdx, name), name,
                     config.subgroupOf(sgIdx, name).name,
-                    mark.marks.joinToString("") { if (it) "1" else "0" },
+                    mark.marks.mapIndexed { i, isPresent ->
+                        when {
+                            !isPresent -> "0"
+                            mark.late.getOrNull(i) == true -> "2"
+                            else -> "1"
+                        }
+                    }.joinToString(""),
                     mark.reason.orEmpty()
                 )
             }

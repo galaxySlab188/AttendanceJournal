@@ -41,14 +41,15 @@ data class JournalStats(
                     val p = triple.getOrNull(0)?.coerceAtLeast(0) ?: 0
                     val e = triple.getOrNull(1)?.coerceAtLeast(0) ?: 0
                     val u = triple.getOrNull(2)?.coerceAtLeast(0) ?: 0
-                    put(idx.toString(), listOf(p, e, u))
+                    val l = triple.getOrNull(3)?.coerceAtLeast(0) ?: 0
+                    put(idx.toString(), listOf(p, e, u, l))
                 }
             }
             if (studentCount != null && studentCount > 0) {
                 for (idx in 0 until studentCount) {
                     val k = idx.toString()
                     if (!containsKey(k)) {
-                        put(k, listOf(0, 0, 0))
+                        put(k, listOf(0, 0, 0, 0))
                     }
                 }
             }
@@ -71,6 +72,8 @@ data class JournalConfig(
     val referenceWeekNumber: Int = 1,
     val presentSymbol: String = "+",
     val absentSymbol: String = "-",
+    /** Символ опоздания (ОП) в текстовых отчётах и ячейках .xlsx. */
+    val lateSymbol: String = "ОП",
     val reasons: List<String> = listOf("НЕУВ", "УВ", "ОСВ"),
     val holidays: List<String> = emptyList(),
     val validUntil: String? = null,
@@ -90,6 +93,7 @@ data class JournalConfig(
         val safeRefWeek = referenceWeekNumber.coerceIn(1, safeCycle)
         val safePresent = presentSymbol.ifBlank { "+" }
         val safeAbsent = absentSymbol.ifBlank { "-" }
+        val safeLate = lateSymbol.ifBlank { "ОП" }
         val existingByWeek = schedule.associateBy { it.weekNumber }
         val normalizedSchedule = (1..safeCycle).map { weekNum ->
             val existingDays = existingByWeek[weekNum]?.days.orEmpty()
@@ -113,6 +117,7 @@ data class JournalConfig(
             referenceWeekNumber = safeRefWeek,
             presentSymbol = safePresent,
             absentSymbol = safeAbsent,
+            lateSymbol = safeLate,
             reasons = reasons.map { it.trim() }.filter { it.isNotEmpty() },
             holidays = holidays.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             validUntil = validUntil?.trim()?.takeIf { it.isNotEmpty() },
@@ -208,7 +213,12 @@ data class ExportFormatConfig(
 @Serializable
 data class StudentDayMark(
     val marks: List<Boolean> = emptyList(),
-    val reason: String? = null
+    val reason: String? = null,
+    /**
+     * Отметки опоздания по парам: true — студент пришёл, но опоздал (статус ОП).
+     * По умолчанию пусто, поэтому старые JSON (1.0–1.2.0) читаются без миграции.
+     */
+    val late: List<Boolean> = emptyList()
 )
 
 @Serializable

@@ -17,14 +17,15 @@ data class StudentStatsRow(
     val index: Int,
     val name: String,
     val present: Int,
+    val late: Int,
     val excused: Int,
     val unexcused: Int
 ) {
-    val total: Int get() = present + excused + unexcused
+    val total: Int get() = present + late + excused + unexcused
     val totalAbsences: Int get() = excused + unexcused
     val attendancePercent: Double
         get() = if (total > 0) {
-            ((present.toDouble() / total.toDouble()) * 1000.0).roundToInt() / 10.0
+            (((present + late).toDouble() / total.toDouble()) * 1000.0).roundToInt() / 10.0
         } else {
             100.0
         }
@@ -45,8 +46,7 @@ data class ApplyStatsResult(
 
 object StatsCalculator {
 
-    // WHY: Уважительные причины ("УВ", "ОСВ", "БОЛ") отделяются от неуважительных ("НЕУВ" / без причины)
-    // без привязки к жёсткому enum — старые/кастомные справочники причин остаются совместимыми.
+    // WHY: Уважительные причины ("УВ", "ОСВ", "БОЛ") отделяются от неуважительных ("НЕУВ" / без причины).
     fun isExcusedReason(reason: String?): Boolean {
         val norm = reason?.trim()?.uppercase().orEmpty()
         if (norm.isEmpty() || norm.startsWith("НЕУВ")) return false
@@ -71,13 +71,14 @@ object StatsCalculator {
         val stats = (config.stats ?: JournalStats()).normalized(flat.size)
 
         val rows = flat.mapIndexed { globalIdx, (sgIdx, name) ->
-            val triple = stats.s[globalIdx.toString()] ?: listOf(0, 0, 0)
+            val quad = stats.s[globalIdx.toString()] ?: listOf(0, 0, 0, 0)
             StudentStatsRow(
                 index = globalIdx,
                 name = name,
-                present = triple.getOrElse(0) { 0 }.coerceAtLeast(0),
-                excused = triple.getOrElse(1) { 0 }.coerceAtLeast(0),
-                unexcused = triple.getOrElse(2) { 0 }.coerceAtLeast(0)
+                present = quad.getOrElse(0) { 0 }.coerceAtLeast(0),
+                excused = quad.getOrElse(1) { 0 }.coerceAtLeast(0),
+                unexcused = quad.getOrElse(2) { 0 }.coerceAtLeast(0),
+                late = quad.getOrElse(3) { 0 }.coerceAtLeast(0)
             )
         }.filterIndexed { globalIdx, _ ->
             config.matchesFilter(flat[globalIdx].first, flat[globalIdx].second, filter)
@@ -91,9 +92,9 @@ object StatsCalculator {
         }
 
         val avgPct = if (rows.isNotEmpty() && rows.any { it.total > 0 }) {
-            val totalPresent = rows.sumOf { it.present }
+            val attended = rows.sumOf { it.present + it.late }
             val totalSlots = rows.sumOf { it.total }
-            if (totalSlots > 0) ((totalPresent.toDouble() / totalSlots.toDouble()) * 1000.0).roundToInt() / 10.0 else 100.0
+            if (totalSlots > 0) ((attended.toDouble() / totalSlots.toDouble()) * 1000.0).roundToInt() / 10.0 else 100.0
         } else {
             100.0
         }
@@ -118,8 +119,6 @@ object StatsCalculator {
         if (cleanDate.isEmpty()) {
             return ApplyStatsResult(current, applied = false, message = "Не указана дата сессии.")
         }
-        // WHY: Реестр committed гарантирует идемпотентность автозачёта: повторный
-        // запуск за ту же дату не дублирует часы и пропуски (в т.ч. для догоняющих дней).
         if (current.committed.contains(cleanDate) || current.last == cleanDate) {
             return ApplyStatsResult(
                 stats = current,
@@ -144,27 +143,25 @@ object StatsCalculator {
 
         val updatedMap = current.s.toMutableMap()
         flatNames.forEachIndexed { idx, (sgIdx, studentName) ->
-            // Студентов чужой подгруппы в этой сессии не учитываем вовсе.
             if (!config.matchesFilter(sgIdx, studentName, filter)) {
                 return@forEachIndexed
             }
-            val prev = updatedMap[idx.toString()] ?: listOf(0, 0, 0)
+            val prev = updatedMap[idx.toString()] ?: listOf(0, 0, 0, 0)
             var p = prev.getOrElse(0) { 0 }.coerceAtLeast(0)
             var e = prev.getOrElse(1) { 0 }.coerceAtLeast(0)
             var u = prev.getOrElse(2) { 0 }.coerceAtLeast(0)
+            var l = prev.getOrElse(3) { 0 }.coerceAtLeast(0)
 
             val mark = ScheduleCalculator.resolveStudentMark(record, sgIdx, studentName, classCount)
             val excusedDay = isExcusedReason(mark.reason)
-            mark.marks.forEach { isPresent ->
-                if (isPresent) {
-                    p += 1
-                } else if (excusedDay) {
-                    e += 1
-                } else {
-                    u += 1
+            mark.marks.forEachIndexed { i, isPresent ->
+                when {
+                    !isPresent -> if (excusedDay) e += 1 else u += 1
+                    mark.late.getOrNull(i) == true -> l += 1
+                    else -> p += 1
                 }
             }
-            updatedMap[idx.toString()] = listOf(p, e, u)
+            updatedMap[idx.toString()] = listOf(p, e, u, l)
         }
 
         val nextStats = JournalStats(

@@ -73,7 +73,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            AttendanceJournalTheme(dynamicColor = controller.useDynamicColor) {
+            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+            AttendanceJournalTheme(darkTheme = systemDark, dynamicColor = controller.useDynamicColor) {
                 var pendingExportConfig by remember { mutableStateOf<JournalConfig?>(null) }
 
                 if (benchRunning) {

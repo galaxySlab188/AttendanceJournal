@@ -254,9 +254,11 @@ object CustomOoxmlImporter {
                     val key = row[6].orEmpty()
                     if (!ISO_DATE.matches(date) || key.isEmpty()) continue
                     if (!days.containsKey(date)) days[date] = DayInfo(null, null, null)
+                    val digits = row[9].orEmpty()
                     marksByDate.getOrPut(date) { LinkedHashMap() }[key] = StudentDayMark(
-                        marks = row[9].orEmpty().map { it == '1' },
-                        reason = row[10]?.takeIf { it.isNotEmpty() }
+                        marks = digits.map { it == '1' || it == '2' },
+                        reason = row[10]?.takeIf { it.isNotEmpty() },
+                        late = digits.map { it == '2' }
                     )
                     keys += key
                 }

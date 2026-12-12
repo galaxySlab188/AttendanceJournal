@@ -243,7 +243,7 @@ fun AttendanceStatsSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Был: ${row.present} • Уваж.: ${row.excused} • Неуваж.: ${row.unexcused}",
+                                        text = "Был: ${row.present} • ОП: ${row.late} • Уваж.: ${row.excused} • Неуваж.: ${row.unexcused}",
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp,
                                         color = JournalColors.TextSecondary

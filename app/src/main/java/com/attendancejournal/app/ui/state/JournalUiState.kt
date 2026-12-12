@@ -114,13 +114,15 @@ class JournalController(private val repository: JournalRepository) {
         // Догоняющий зачёт при каждом запуске: фиксируем незачтённые прошедшие дни
         // и сегодняшний после 23:00. Ошибки не должны блокировать старт приложения.
         runCatching {
-            if (autoCommitEnabled) repository.scheduleAutoCommit()
             val applied = repository.runAutoCommitCatchUp()
             if (applied.isNotEmpty()) {
                 val outcome = repository.loadConfigOutcome()
                 if (outcome is ConfigLoadOutcome.Loaded) config = outcome.config
             }
             lastAutoCommitAt = repository.lastAutoCommitAt()
+        }
+        runCatching {
+            if (autoCommitEnabled) repository.scheduleAutoCommit()
         }
     }
 
@@ -303,6 +305,20 @@ class JournalController(private val repository: JournalRepository) {
         if (classCount <= 0) return
         val key = ScheduleCalculator.studentKey(subgroupIndex, studentName)
         val nextMark = ScheduleCalculator.toggleSingleClass(
+            current = record.studentMarks[key],
+            classIndex = classIndex,
+            classCount = classCount,
+            defaultReason = config.reasons.firstOrNull()
+        )
+        updateStudentMark(key, nextMark)
+    }
+
+    /** Цикл статуса пары: Присутствовал (+) → Опоздал (ОП) → Отсутствовал (−) → Присутствовал. */
+    fun cycleStudentClassStatus(subgroupIndex: Int, studentName: String, classIndex: Int) {
+        val classCount = daySchedule.classes.size
+        if (classCount <= 0) return
+        val key = ScheduleCalculator.studentKey(subgroupIndex, studentName)
+        val nextMark = ScheduleCalculator.cycleClassStatus(
             current = record.studentMarks[key],
             classIndex = classIndex,
             classCount = classCount,

@@ -377,6 +377,13 @@ private fun CriteriaSettingsTab(
             singleLine = true,
             modifier = Modifier.weight(1f)
         )
+        OutlinedTextField(
+            value = config.lateSymbol,
+            onValueChange = { onChange(config.copy(lateSymbol = it.take(3))) },
+            label = { Text("Опоздание (ОП)") },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+        )
     }
 
     var reasonsText by remember {

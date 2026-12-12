@@ -74,6 +74,7 @@ object BenchmarkDatasetFactory {
                 totalAbsences = totalAbs,
                 excusedAbsences = excused,
                 unexcusedAbsences = unexcused,
+                lateCount = 0,
                 attendancePercent = pct
             )
         }

@@ -44,6 +44,7 @@ object JournalFormatter {
         var globalNum = 0
         var totalStudents = 0
         var presentStudents = 0
+        var lateStudents = 0
 
         config.subgroups.forEachIndexed { subgroupIndex, subgroup ->
             val subgroupLines = mutableListOf<String>()
@@ -66,14 +67,21 @@ object JournalFormatter {
                 if (!hasAbsence) {
                     presentStudents += 1
                 }
+                lateStudents += mark.marks.indices.count { i ->
+                    mark.marks[i] && mark.late.getOrNull(i) == true
+                }
 
                 if (exportMode == ExportMode.ABSENT_ONLY && !hasAbsence) {
                     return@forEach
                 }
 
-                val marksStr = mark.marks.joinToString("") { isPresent ->
-                    if (isPresent) config.presentSymbol else config.absentSymbol
-                }
+                val marksStr = mark.marks.mapIndexed { i, isPresent ->
+                    when {
+                        !isPresent -> config.absentSymbol
+                        mark.late.getOrNull(i) == true -> config.lateSymbol
+                        else -> config.presentSymbol
+                    }
+                }.joinToString("")
                 val reasonStr = if (hasAbsence) mark.reason?.trim().orEmpty() else ""
                 subgroupLines += renderStudentLine(
                     template = format.studentLineTemplate,
@@ -94,6 +102,9 @@ object JournalFormatter {
 
         if (format.includeFooterStats && totalStudents > 0) {
             lines += "Присутствуют: $presentStudents/$totalStudents"
+            if (lateStudents > 0) {
+                lines += "Опоздали (ОП): $lateStudents"
+            }
         }
 
         return lines.joinToString("\n")

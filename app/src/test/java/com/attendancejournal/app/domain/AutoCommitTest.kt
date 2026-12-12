@@ -43,14 +43,14 @@ class AutoCommitTest {
         val first = StatsCalculator.applySessionToStats(config, rec.date, rec, SubgroupMode.ALL)
         assertTrue(first.applied)
         assertEquals(3, first.stats.n)
-        assertEquals(listOf(1, 0, 2), first.stats.s["0"])
+        assertEquals(listOf(1, 0, 2, 0), first.stats.s["0"])
         assertTrue(first.stats.committed.contains("2026-11-02"))
 
         val afterFirst = config.copy(stats = first.stats)
         val second = StatsCalculator.applySessionToStats(afterFirst, rec.date, rec, SubgroupMode.ALL)
         assertFalse(second.applied)
         assertEquals(3, second.stats.n)
-        assertEquals(listOf(1, 0, 2), second.stats.s["0"])
+        assertEquals(listOf(1, 0, 2, 0), second.stats.s["0"])
     }
 
     @Test

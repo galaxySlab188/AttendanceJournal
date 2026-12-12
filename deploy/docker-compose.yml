@@ -1,0 +1,45 @@
+# AttendanceJournal — production-контур БГУ: статическая веб-версия и VK-шлюз.
+# Секреты передаются только через .env рядом с этим файлом (не коммитится).
+services:
+  aj-web:
+    build:
+      context: ../../AttendanceJournalWebBSU
+      dockerfile: Dockerfile
+    image: attendance-journal-web:1.2.1
+    container_name: aj-web
+    restart: unless-stopped
+    mem_limit: 256m
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  aj-vk-bot:
+    build:
+      context: ../../AttendanceJournal-Bot
+      dockerfile: Dockerfile
+    image: attendance-journal-bot:1.2.1
+    container_name: aj-vk-bot
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      BOT_ADAPTER: vk
+      VK_TOKEN: "${VK_GROUP_TOKEN:-${VK_TOKEN:-}}"
+      VK_ADMIN_IDS: "${VK_ADMIN_ID:-${VK_ADMIN_IDS:-}}"
+      GITHUB_REPO: "${GITHUB_REPO:-galaxySlab188/AttendanceJournal}"
+      GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
+      COOLDOWN_SECONDS: "${COOLDOWN_SECONDS:-30}"
+      RELEASE_CHECK_INTERVAL: "${RELEASE_CHECK_INTERVAL:-23400}"
+    volumes:
+      - bot-data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  bot-data:

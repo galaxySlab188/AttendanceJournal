@@ -146,8 +146,8 @@ class ExcelAndStatsTest {
         assertTrue(firstApply.applied)
         assertEquals(2, firstApply.stats.n)
         assertEquals(dayDate, firstApply.stats.last)
-        assertEquals(listOf(1, 1, 0), firstApply.stats.s["0"])
-        assertEquals(listOf(0, 0, 2), firstApply.stats.s["1"])
+        assertEquals(listOf(1, 1, 0, 0), firstApply.stats.s["0"])
+        assertEquals(listOf(0, 0, 2, 0), firstApply.stats.s["1"])
 
         val updatedConfig = loaded.copy(stats = firstApply.stats).normalized()
         // Duplicate date guard
@@ -164,7 +164,7 @@ class ExcelAndStatsTest {
         val reset = StatsCalculator.resetStats(decoded)
         assertEquals(0, reset.n)
         assertEquals("", reset.last)
-        assertEquals(listOf(0, 0, 0), reset.s["0"])
+        assertEquals(listOf(0, 0, 0, 0), reset.s["0"])
     }
 
     @Test

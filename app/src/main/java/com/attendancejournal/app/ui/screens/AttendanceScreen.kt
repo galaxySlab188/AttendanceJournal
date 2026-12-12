@@ -641,6 +641,13 @@ fun AttendanceScreen(controller: JournalController) {
                                 )
                             }
 
+                            item(key = "palette") {
+                                PaletteBlock(
+                                    useDynamicColor = controller.useDynamicColor,
+                                    onToggle = { controller.setUseDynamicColorValue(it) }
+                                )
+                            }
+
                             if (totalStudents == 0) {
                                 item(key = "empty_students") {
                                     EmptyStudentsCard()
@@ -697,7 +704,7 @@ fun AttendanceScreen(controller: JournalController) {
                                                                 )
                                                             },
                                                             onToggleClass = { classIndex ->
-                                                                controller.toggleStudentClass(
+                                                                controller.cycleStudentClassStatus(
                                                                     student.subgroupIndex,
                                                                     student.studentName,
                                                                     classIndex
@@ -747,7 +754,7 @@ fun AttendanceScreen(controller: JournalController) {
                                                     )
                                                 },
                                                 onToggleClass = { classIndex ->
-                                                    controller.toggleStudentClass(
+                                                    controller.cycleStudentClassStatus(
                                                         student.subgroupIndex,
                                                         student.studentName,
                                                         classIndex
@@ -1202,6 +1209,53 @@ private fun ExportControlsBlock(
 }
 
 @Composable
+private fun PaletteBlock(
+    useDynamicColor: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = JournalColors.Surface,
+        border = BorderStroke(1.dp, JournalColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Системная палитра Material You",
+                    color = JournalColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = if (useDynamicColor) {
+                        "Палитра берётся из системы (Android 12+)"
+                    } else {
+                        "Фирменный акцент #FF6B00"
+                    },
+                    color = JournalColors.TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+            Switch(
+                checked = useDynamicColor,
+                onCheckedChange = onToggle,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = JournalColors.Accent
+                )
+            )
+        }
+    }
+}
+
+@Composable
 private fun DataTransferBlock(
     onExportMultiDay: () -> Unit,
     onImportXlsx: () -> Unit
@@ -1441,13 +1495,26 @@ private fun StudentAttendanceCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     mark.marks.forEachIndexed { idx, isPresent ->
-                        val symbol = if (isPresent) config.presentSymbol else config.absentSymbol
+                        val status = ScheduleCalculator.statusOf(mark, idx)
+                        val symbol = when (status) {
+                            ScheduleCalculator.ClassStatus.PRESENT -> config.presentSymbol
+                            ScheduleCalculator.ClassStatus.LATE -> config.lateSymbol
+                            ScheduleCalculator.ClassStatus.ABSENT -> config.absentSymbol
+                        }
+                        val fg = when (status) {
+                            ScheduleCalculator.ClassStatus.PRESENT -> JournalColors.Present
+                            ScheduleCalculator.ClassStatus.LATE -> JournalColors.Accent
+                            ScheduleCalculator.ClassStatus.ABSENT -> JournalColors.Absent
+                        }
+                        val cellBg = when (status) {
+                            ScheduleCalculator.ClassStatus.PRESENT -> JournalColors.PresentBg
+                            ScheduleCalculator.ClassStatus.LATE -> JournalColors.AccentSoft
+                            ScheduleCalculator.ClassStatus.ABSENT -> JournalColors.AbsentBg
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (isPresent) JournalColors.PresentBg else JournalColors.AbsentBg
-                                )
+                                .background(cellBg)
                                 .clickable { onToggleClass(idx) }
                                 .padding(horizontal = 9.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
@@ -1457,7 +1524,7 @@ private fun StudentAttendanceCard(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isPresent) JournalColors.Present else JournalColors.Absent
+                                color = fg
                             )
                         }
                     }
