@@ -114,19 +114,26 @@ object ExcelReportBuilder {
 
         val rows = flatNames.mapIndexed { idx, (sgIdx, studentName) ->
             val mark = ScheduleCalculator.resolveStudentMark(record, sgIdx, studentName, classCount)
-            val statuses = mark.marks.mapIndexed { i, isPresent ->
+            val relevant = ScheduleCalculator.relevantClassIndices(
+                classModes = daySchedule.classModes,
+                classCount = classCount,
+                subgroup = config.subgroupOf(sgIdx, studentName)
+            )
+            val statuses = relevant.map { i ->
                 when {
-                    !isPresent -> config.absentSymbol
+                    mark.marks.getOrNull(i) == false -> config.absentSymbol
                     mark.late.getOrNull(i) == true -> config.lateSymbol
                     else -> config.presentSymbol
                 }
             }
-            val absences = mark.marks.count { !it }
-            val lateCount = mark.marks.indices.count { i -> mark.marks[i] && mark.late.getOrNull(i) == true }
+            val absences = relevant.count { mark.marks.getOrNull(it) == false }
+            val lateCount = relevant.count { i ->
+                mark.marks.getOrNull(i) != false && mark.late.getOrNull(i) == true
+            }
             val excused = if (absences > 0 && StatsCalculator.isExcusedReason(mark.reason)) absences else 0
             val unexcused = absences - excused
-            val pct = if (classCount > 0) {
-                (((classCount - absences).toDouble() / classCount.toDouble()) * 1000.0).roundToInt() / 10.0
+            val pct = if (relevant.isNotEmpty()) {
+                (((relevant.size - absences).toDouble() / relevant.size.toDouble()) * 1000.0).roundToInt() / 10.0
             } else {
                 100.0
             }
@@ -609,27 +616,34 @@ object CustomOoxmlExporter {
                     config, ScheduleCalculator.parseDateOrDefault(rec.date), rec
                 )
                 val classCount = eff.classes.size
-                if (classCount <= 0) {
+                val relevant = ScheduleCalculator.relevantClassIndices(
+                    classModes = eff.classModes,
+                    classCount = classCount,
+                    subgroup = config.subgroupOf(sgIdx, name)
+                )
+                if (classCount <= 0 || relevant.isEmpty()) {
                     appendStrCell(sb, col++, rowIdx, "—", STYLE_CELL_TEXT)
                 } else {
                     val mark = ScheduleCalculator.resolveStudentMark(rec, sgIdx, name, classCount)
-                    val dayAbs = mark.marks.count { !it }
-                    val dayLate = mark.marks.indices.count { i -> mark.marks[i] && mark.late.getOrNull(i) == true }
+                    val dayAbs = relevant.count { mark.marks.getOrNull(it) == false }
+                    val dayLate = relevant.count { i ->
+                        mark.marks.getOrNull(i) != false && mark.late.getOrNull(i) == true
+                    }
                     val dayExc = if (dayAbs > 0 && StatsCalculator.isExcusedReason(mark.reason)) dayAbs else 0
                     absences += dayAbs
                     excused += dayExc
                     unexcused += dayAbs - dayExc
                     lateSlots += dayLate
-                    presentSlots += classCount - dayAbs
-                    totalSlots += classCount
+                    presentSlots += relevant.size - dayAbs
+                    totalSlots += relevant.size
                     val status = buildString {
-                        append(mark.marks.mapIndexed { i, isPresent ->
+                        append(relevant.joinToString("") { i ->
                             when {
-                                !isPresent -> config.absentSymbol
+                                mark.marks.getOrNull(i) == false -> config.absentSymbol
                                 mark.late.getOrNull(i) == true -> config.lateSymbol
                                 else -> config.presentSymbol
                             }
-                        }.joinToString(""))
+                        })
                         if (dayAbs > 0 && !mark.reason.isNullOrBlank()) append(" (").append(mark.reason.trim()).append(")")
                     }
                     appendStrCell(sb, col++, rowIdx, status, STYLE_CELL_TEXT)

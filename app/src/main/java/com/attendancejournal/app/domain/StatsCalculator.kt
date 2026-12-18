@@ -153,8 +153,14 @@ object StatsCalculator {
             var l = prev.getOrElse(3) { 0 }.coerceAtLeast(0)
 
             val mark = ScheduleCalculator.resolveStudentMark(record, sgIdx, studentName, classCount)
+            val relevantIndices = ScheduleCalculator.relevantClassIndices(
+                classModes = schedule.classModes,
+                classCount = classCount,
+                subgroup = config.subgroupOf(sgIdx, studentName)
+            )
             val excusedDay = isExcusedReason(mark.reason)
-            mark.marks.forEachIndexed { i, isPresent ->
+            relevantIndices.forEach { i ->
+                val isPresent = mark.marks.getOrNull(i) != false
                 when {
                     !isPresent -> if (excusedDay) e += 1 else u += 1
                     mark.late.getOrNull(i) == true -> l += 1

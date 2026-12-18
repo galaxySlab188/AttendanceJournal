@@ -232,7 +232,7 @@ fun AttendanceScreen(controller: JournalController) {
     }
     val totalStudents = visibleSubgroups.sumOf { it.third.size }
     val classCount = daySchedule.classes.size
-    val presentCount = remember(visibleSubgroups, record, classCount) {
+    val presentCount = remember(visibleSubgroups, record, classCount, daySchedule.classModes) {
         visibleSubgroups.sumOf { (_, _, students) ->
             students.count { st ->
                 val mark = ScheduleCalculator.resolveStudentMark(
@@ -241,7 +241,12 @@ fun AttendanceScreen(controller: JournalController) {
                     studentName = st.studentName,
                     classCount = classCount
                 )
-                mark.marks.all { it }
+                val relevant = ScheduleCalculator.relevantClassIndices(
+                    classModes = daySchedule.classModes,
+                    classCount = classCount,
+                    subgroup = config.subgroupOf(st.subgroupIndex, st.studentName)
+                )
+                relevant.all { mark.marks.getOrNull(it) != false }
             }
         }
     }
@@ -684,13 +689,19 @@ fun AttendanceScreen(controller: JournalController) {
                                                         studentName = student.studentName,
                                                         classCount = classCount
                                                     )
+                                                    val subgroup = config.subgroupOf(student.subgroupIndex, student.studentName)
+                                                    val visibleClassIndices = ScheduleCalculator.relevantClassIndices(
+                                                        classModes = daySchedule.classModes,
+                                                        classCount = classCount,
+                                                        subgroup = subgroup
+                                                    )
                                                     Box(modifier = Modifier.weight(1f)) {
                                                         StudentAttendanceCard(
                                                             student = student,
                                                             mark = mark,
-                                                            classCount = classCount,
+                                                            visibleClassIndices = visibleClassIndices,
                                                             config = config,
-                                                            subgroup = config.subgroupOf(student.subgroupIndex, student.studentName),
+                                                            subgroup = subgroup,
                                                             onCycleSubgroup = {
                                                                 controller.cycleStudentSubgroup(
                                                                     student.subgroupIndex,
@@ -735,12 +746,18 @@ fun AttendanceScreen(controller: JournalController) {
                                                 studentName = student.studentName,
                                                 classCount = classCount
                                             )
+                                            val subgroup = config.subgroupOf(student.subgroupIndex, student.studentName)
+                                            val visibleClassIndices = ScheduleCalculator.relevantClassIndices(
+                                                classModes = daySchedule.classModes,
+                                                classCount = classCount,
+                                                subgroup = subgroup
+                                            )
                                             StudentAttendanceCard(
                                                 student = student,
                                                 mark = mark,
-                                                classCount = classCount,
+                                                visibleClassIndices = visibleClassIndices,
                                                 config = config,
-                                                subgroup = config.subgroupOf(student.subgroupIndex, student.studentName),
+                                                subgroup = subgroup,
                                                 onCycleSubgroup = {
                                                     controller.cycleStudentSubgroup(
                                                         student.subgroupIndex,
@@ -1438,7 +1455,7 @@ private fun EmptyStudentsCard() {
 private fun StudentAttendanceCard(
     student: IndexedStudent,
     mark: StudentDayMark,
-    classCount: Int,
+    visibleClassIndices: List<Int>,
     config: JournalConfig,
     subgroup: Subgroup,
     onCycleSubgroup: () -> Unit,
@@ -1446,7 +1463,7 @@ private fun StudentAttendanceCard(
     onToggleClass: (Int) -> Unit,
     onCycleReason: () -> Unit
 ) {
-    val hasAbsence = mark.marks.any { !it }
+    val hasAbsence = visibleClassIndices.any { idx -> mark.marks.getOrNull(idx) == false }
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = JournalColors.Surface,
@@ -1466,7 +1483,7 @@ private fun StudentAttendanceCard(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable(enabled = classCount > 0, onClick = onToggleWholeDay)
+                    .clickable(enabled = visibleClassIndices.isNotEmpty(), onClick = onToggleWholeDay)
                     .padding(vertical = 4.dp, horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1488,13 +1505,13 @@ private fun StudentAttendanceCard(
                 )
             }
 
-            if (classCount > 0) {
+            if (visibleClassIndices.isNotEmpty()) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    mark.marks.forEachIndexed { idx, isPresent ->
+                    visibleClassIndices.forEach { idx ->
                         val status = ScheduleCalculator.statusOf(mark, idx)
                         val symbol = when (status) {
                             ScheduleCalculator.ClassStatus.PRESENT -> config.presentSymbol

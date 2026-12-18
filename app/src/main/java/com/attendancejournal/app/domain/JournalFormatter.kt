@@ -36,8 +36,13 @@ object JournalFormatter {
         }
 
         if (format.includeClassesList && daySchedule.classes.isNotEmpty()) {
-            daySchedule.classes.forEach { classTitle ->
-                lines += classTitle
+            val visibleClassIndices = ScheduleCalculator.classIndicesForFilter(
+                classModes = daySchedule.classModes,
+                classCount = classCount,
+                filter = filter
+            )
+            visibleClassIndices.forEach { index ->
+                lines += daySchedule.classes[index]
             }
         }
 
@@ -63,25 +68,30 @@ object JournalFormatter {
                     studentName = studentName,
                     classCount = classCount
                 )
-                val hasAbsence = mark.marks.any { !it }
+                val relevantIndices = ScheduleCalculator.relevantClassIndices(
+                    classModes = daySchedule.classModes,
+                    classCount = classCount,
+                    subgroup = config.subgroupOf(subgroupIndex, studentName)
+                )
+                val hasAbsence = relevantIndices.any { mark.marks.getOrNull(it) == false }
                 if (!hasAbsence) {
                     presentStudents += 1
                 }
-                lateStudents += mark.marks.indices.count { i ->
-                    mark.marks[i] && mark.late.getOrNull(i) == true
+                lateStudents += relevantIndices.count { i ->
+                    mark.marks.getOrNull(i) == true && mark.late.getOrNull(i) == true
                 }
 
                 if (exportMode == ExportMode.ABSENT_ONLY && !hasAbsence) {
                     return@forEach
                 }
 
-                val marksStr = mark.marks.mapIndexed { i, isPresent ->
+                val marksStr = relevantIndices.joinToString("") { i ->
                     when {
-                        !isPresent -> config.absentSymbol
+                        mark.marks.getOrNull(i) == false -> config.absentSymbol
                         mark.late.getOrNull(i) == true -> config.lateSymbol
                         else -> config.presentSymbol
                     }
-                }.joinToString("")
+                }
                 val reasonStr = if (hasAbsence) mark.reason?.trim().orEmpty() else ""
                 subgroupLines += renderStudentLine(
                     template = format.studentLineTemplate,

@@ -1,5 +1,8 @@
 package com.attendancejournal.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
 import android.widget.Toast
@@ -13,10 +16,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -26,8 +34,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.attendancejournal.app.bench.AdbBenchmarkHook
+import com.attendancejournal.app.crash.CrashHandler
 import com.attendancejournal.app.data.model.JournalConfig
 import com.attendancejournal.app.data.storage.JournalRepository
 import com.attendancejournal.app.ui.screens.AttendanceScreen
@@ -50,12 +62,14 @@ class MainActivity : ComponentActivity() {
 
         val benchPresetExtra = intent?.getStringExtra("bench_preset")?.trim()?.takeIf { it.isNotEmpty() }
         val benchAutoExit = intent?.getBooleanExtra("bench_auto_exit", false) == true
+        val initialCrashReport = CrashHandler.readPendingCrash(applicationContext)
 
         setContent {
             val context = LocalContext.current
             val controller = remember {
                 JournalController(JournalRepository(context.applicationContext))
             }
+            var pendingCrashReport by remember { mutableStateOf(initialCrashReport) }
             var benchRunning by remember(benchPresetExtra) { mutableStateOf(benchPresetExtra != null) }
 
             LaunchedEffect(benchPresetExtra) {
@@ -239,6 +253,78 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+                }
+
+                val crashReport = pendingCrashReport
+                if (crashReport != null) {
+                    val crashReason = remember(crashReport) { CrashHandler.extractReason(crashReport) }
+                    AlertDialog(
+                        onDismissRequest = {
+                            CrashHandler.clearPendingCrash(context.applicationContext)
+                            pendingCrashReport = null
+                        },
+                        containerColor = JournalColors.Surface,
+                        title = {
+                            Text(
+                                text = "Приложение было остановлено",
+                                color = JournalColors.TextPrimary
+                            )
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = crashReason,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = JournalColors.Absent
+                                )
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                                    color = JournalColors.SurfaceElevated,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    Text(
+                                        text = crashReport,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = JournalColors.TextSecondary,
+                                        modifier = Modifier.padding(8.dp)
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("AttendanceJournal crash", crashReport)
+                                    )
+                                    Toast.makeText(context, "Причина вылета скопирована", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text(
+                                    text = "Скопировать",
+                                    color = JournalColors.Accent,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    CrashHandler.clearPendingCrash(context.applicationContext)
+                                    pendingCrashReport = null
+                                }
+                            ) {
+                                Text("Закрыть", color = JournalColors.TextSecondary)
+                            }
+                        }
+                    )
                 }
             }
         }

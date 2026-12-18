@@ -296,6 +296,15 @@ class JournalController(private val repository: JournalRepository) {
         saveAndApplyRecord(provisionalRecord.copy(studentMarks = adjustedMarks))
     }
 
+    private fun relevantIndicesFor(subgroupIndex: Int, studentName: String): List<Int> {
+        val schedule = daySchedule
+        return ScheduleCalculator.relevantClassIndices(
+            classModes = schedule.classModes,
+            classCount = schedule.classes.size,
+            subgroup = config.subgroupOf(subgroupIndex, studentName)
+        )
+    }
+
     fun toggleStudentWholeDay(subgroupIndex: Int, studentName: String) {
         val classCount = daySchedule.classes.size
         if (classCount <= 0) return
@@ -303,7 +312,8 @@ class JournalController(private val repository: JournalRepository) {
         val nextMark = ScheduleCalculator.toggleWholeDay(
             current = record.studentMarks[key],
             classCount = classCount,
-            defaultReason = config.reasons.firstOrNull()
+            defaultReason = config.reasons.firstOrNull(),
+            indices = relevantIndicesFor(subgroupIndex, studentName)
         )
         updateStudentMark(key, nextMark)
     }
@@ -316,7 +326,8 @@ class JournalController(private val repository: JournalRepository) {
             current = record.studentMarks[key],
             classIndex = classIndex,
             classCount = classCount,
-            defaultReason = config.reasons.firstOrNull()
+            defaultReason = config.reasons.firstOrNull(),
+            indices = relevantIndicesFor(subgroupIndex, studentName)
         )
         updateStudentMark(key, nextMark)
     }
@@ -330,7 +341,8 @@ class JournalController(private val repository: JournalRepository) {
             current = record.studentMarks[key],
             classIndex = classIndex,
             classCount = classCount,
-            defaultReason = config.reasons.firstOrNull()
+            defaultReason = config.reasons.firstOrNull(),
+            indices = relevantIndicesFor(subgroupIndex, studentName)
         )
         updateStudentMark(key, nextMark)
     }
@@ -341,7 +353,8 @@ class JournalController(private val repository: JournalRepository) {
         val nextMark = ScheduleCalculator.cycleReason(
             current = record.studentMarks[key],
             classCount = classCount,
-            reasons = config.reasons
+            reasons = config.reasons,
+            indices = relevantIndicesFor(subgroupIndex, studentName)
         )
         updateStudentMark(key, nextMark)
     }
